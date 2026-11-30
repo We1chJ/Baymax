@@ -23,6 +23,8 @@ def main():
     p.add_argument("--cycle", action="store_true", help="play through all states")
     p.add_argument("--display", choices=["auto", "window", "fb"], default="auto")
     p.add_argument("--device", default="/dev/fb0")
+    p.add_argument("--rotate", type=int, choices=[0, 90, 180, 270], default=0,
+                   help="LCD only: turn the picture clockwise, e.g. 90 for landscape on a portrait screen")
     p.add_argument("--size", default="480x320", help="window size (the LCD uses its own size)")
     p.add_argument("--view", type=float, default=120.0, help="zoom: smaller = bigger bot (ball radius is 100)")
     p.add_argument("--fps", type=float, default=30.0)
@@ -42,7 +44,7 @@ def main():
 
     if display == "fb":
         from baymax.outputs import FramebufferOutput
-        out = FramebufferOutput(args.device)
+        out = FramebufferOutput(args.device, rotate=args.rotate)
         size = out.size
     else:
         from baymax.outputs import WindowOutput

@@ -4,17 +4,25 @@ import time
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 
 class FramebufferOutput:
     """Writes frames to /dev/fb0. Only the rows that changed are sent, which keeps
     the slow SPI link from being the bottleneck when just the eyes move."""
 
-    def __init__(self, device="/dev/fb0"):
+    # clockwise degrees -> Pillow transpose (Pillow's ROTATE_* turn anticlockwise)
+    _TURN = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
+
+    def __init__(self, device="/dev/fb0", rotate=0):
+        """rotate: turn the picture 90/180/270 degrees clockwise before sending it,
+        for when the screen driver ignores the rotate= setting in config.txt."""
         sysfs = Path("/sys/class/graphics") / Path(device).name
         self.bpp = int((sysfs / "bits_per_pixel").read_text())
         w, h = (int(v) for v in (sysfs / "virtual_size").read_text().split(","))
-        self.size = (w, h)
+        self.rotate = rotate
+        # the size the face is drawn at; a quarter turn swaps width and height
+        self.size = (h, w) if rotate in (90, 270) else (w, h)
         self.stride = int((sysfs / "stride").read_text())
         if self.bpp not in (16, 32):
             raise SystemExit(f"unsupported framebuffer depth: {self.bpp} bpp")
@@ -35,6 +43,8 @@ class FramebufferOutput:
         return rows
 
     def show(self, img):
+        if self.rotate:
+            img = img.transpose(self._TURN[self.rotate])
         rows = self._rows(img)
         if self.prev is None:
             y0, y1 = 0, rows.shape[0]
