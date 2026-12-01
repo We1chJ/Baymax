@@ -8,9 +8,9 @@ plain Python, Pillow and NumPy, no browser, no Node, no internet.
 
 ## Setup
 
-2. Turn on Jack's hotspot phone as the network (Welch).
-1. Power up Rasp Pi, and connect to the hotspot on the computer too
-3. On the computer, run `ssh baymax@baymax.local`
+1. Power up Rasp Pi, and connect to Olin Robotics
+2. On the computer connect to Olin Robotics
+3. Run `ssh baymax@192.168.17.1` (don't do .local to multicast!)
 
 ## Try it on the Mac
 
