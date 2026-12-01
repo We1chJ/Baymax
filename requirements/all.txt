@@ -1,3 +1,9 @@
-# On the Pi, install these with apt instead: sudo apt install -y python3-pil python3-numpy
+# Everything the repo runs, installed into the `baymax` conda env (see environment.yml).
+# Face (run.py)
 pillow
 numpy
+# rPPG live heart rate (rPPg/live_hr.py)
+opencv-python<5    # 5.x dropped CascadeClassifier, which live_hr.py uses for face detection
+scipy
+scikit-image
+scikit-learn
