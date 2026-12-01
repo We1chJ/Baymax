@@ -12,9 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from baymax.engine import BotEngine  # noqa: E402
-from baymax.expressions import expression  # noqa: E402
-from baymax.skins import shape_radii  # noqa: E402
+from baymax.face import BotEngine, expression, shape_radii  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures" / "bloub_frames.json"
 TOL = 0.02  # bloub rounds its output to 2 decimals

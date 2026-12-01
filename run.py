@@ -43,11 +43,11 @@ def main():
         display = "fb" if sys.platform.startswith("linux") and Path(args.device).exists() else "window"
 
     if display == "fb":
-        from baymax.outputs import FramebufferOutput
+        from baymax.screen import FramebufferOutput
         out = FramebufferOutput(args.device, rotate=args.rotate)
         size = out.size
     else:
-        from baymax.outputs import WindowOutput
+        from baymax.screen import WindowOutput
         size = tuple(int(v) for v in args.size.lower().split("x"))
         out = WindowOutput(size)
 

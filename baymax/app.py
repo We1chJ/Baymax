@@ -1,4 +1,4 @@
-"""Ties engine, renderer and commands together.
+"""Runs a Face over time and handles commands.
 
 Commands (from the keyboard, or as UDP text to 127.0.0.1:PORT):
     state wink | shape pebble | color ink | expression shy | expression none
@@ -7,11 +7,7 @@ Commands (from the keyboard, or as UDP text to 127.0.0.1:PORT):
 import socket
 import time
 
-from .engine import BotEngine
-from .expressions import EXPRESSIONS, expression
-from .render import Renderer
-from .skins import COLORS, SHAPES, color_hex, shape_radii
-from .states import SEQUENCE, STATE_BY_ID
+from .face import COLORS, EXPRESSIONS, SEQUENCE, SHAPES, STATE_BY_ID, Face
 
 DEFAULT_PORT = 5005
 
@@ -19,18 +15,11 @@ DEFAULT_PORT = 5005
 class App:
     def __init__(self, size, state="idle", shape="circle", color="ink", expr=None, paper="#f9f9f9",
                  view=120.0, cycle=False, port=DEFAULT_PORT, breathe=False):
-        if state not in STATE_BY_ID:
-            raise ValueError(f"unknown state {state!r}; choose from {', '.join(STATE_BY_ID)}")
+        self.face = Face(size=size, state=state, shape=shape, color=color, expression=expr,
+                         paper=paper, view=view, breathe=breathe)
         self.start = time.monotonic()
-        self.engine = BotEngine(initial=state, breathe=breathe)
-        self.renderer = Renderer(size=size, color=color_hex(color), paper=paper, view=view)
-        self.shape_name, self.color_name, self.expr_name = shape, color, expr
         self.cycle = cycle
         self.cycle_next = 0.0
-        if shape != "circle":
-            self.engine.set_shape(shape_radii(shape), 0.0)
-        if expr:
-            self.engine.set_expression(expression(expr), 0.0)
         self.sock = None
         if port:
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -43,14 +32,15 @@ class App:
     def render(self):
         now = self.now()
         if self.cycle and now >= self.cycle_next:
-            i = (SEQUENCE.index(self.engine.state) + 1) % len(SEQUENCE)
-            self.engine.set_state(SEQUENCE[i], now)
-            self.cycle_next = now + STATE_BY_ID[SEQUENCE[i]].duration
-        return self.renderer.draw(self.engine.sample(now))
+            nxt = SEQUENCE[(SEQUENCE.index(self.face.state) + 1) % len(SEQUENCE)]
+            self.face.set_state(nxt, now)
+            self.cycle_next = now + STATE_BY_ID[nxt].duration
+        return self.face.frame(now)
 
     def describe(self):
-        return (f"state={self.engine.state} shape={self.shape_name} color={self.color_name} "
-                f"expression={self.expr_name or '-'}{' (cycling)' if self.cycle else ''}")
+        f = self.face
+        return (f"state={f.state} shape={f.shape_name} color={f.color_name} "
+                f"expression={f.expression_name or '-'}{' (cycling)' if self.cycle else ''}")
 
     # --- commands ------------------------------------------------------------
     def command(self, text):
@@ -62,18 +52,15 @@ class App:
         now = self.now()
         try:
             if what == "state":
-                self.engine.set_state(value, now)
+                self.face.set_state(value, now)
             elif what == "shape":
-                self.engine.set_shape(shape_radii(value), now)
-                self.shape_name = value
+                self.face.set_shape(value, now)
             elif what in ("color", "colour"):
-                self.renderer.color = color_hex(value)
-                self.color_name = value
+                self.face.set_color(value)
             elif what == "paper":
-                self.renderer.paper = color_hex(value)
+                self.face.set_paper(value)
             elif what == "expression":
-                self.engine.set_expression(None if value == "none" else expression(value), now)
-                self.expr_name = None if value == "none" else value
+                self.face.set_expression(value, now)
             elif what == "cycle":
                 self.cycle = value == "on"
                 self.cycle_next = now
@@ -102,14 +89,14 @@ class App:
             return names[(names.index(current) + 1) % len(names)] if current in names else names[0]
 
         if key in ("Right", "Left"):
-            i = SEQUENCE.index(self.engine.state) + (1 if key == "Right" else -1)
+            i = SEQUENCE.index(self.face.state) + (1 if key == "Right" else -1)
             self.command(f"state {SEQUENCE[i % len(SEQUENCE)]}")
         elif key == "e":
-            self.command(f"expression {step(EXPRESSIONS, self.expr_name)}")
+            self.command(f"expression {step(EXPRESSIONS, self.face.expression_name)}")
         elif key == "s":
-            self.command(f"shape {step(SHAPES, self.shape_name)}")
+            self.command(f"shape {step(SHAPES, self.face.shape_name)}")
         elif key == "c":
-            self.command(f"color {step(COLORS, self.color_name)}")
+            self.command(f"color {step(COLORS, self.face.color_name)}")
 
 
 def send(text, port=DEFAULT_PORT):
