@@ -7,3 +7,5 @@ opencv-python<5    # 5.x dropped CascadeClassifier, which live_hr.py uses for fa
 scipy
 scikit-image
 scikit-learn
+# Camera mood (emotion/live_emotion.py)
+hsemotion-onnx
