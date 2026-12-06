@@ -61,10 +61,12 @@ from faster_whisper import WhisperModel
 try:
     from esp32_mic_receiver import Esp32Mic
     from esp32_speaker import Esp32Speaker
+    from ppg_receiver import Ppg
 except ImportError:
     # this is for when it is ran as a ROS node
     from HealthBot.esp32_mic_receiver import Esp32Mic
     from HealthBot.esp32_speaker import Esp32Speaker
+    from HealthBot.ppg_receiver import Ppg
 
 # --- Topics ---
 IMAGE_TOPIC = '/camera/image_raw'
@@ -132,6 +134,7 @@ class HealthBot(Node):
         self.speaker = Esp32Speaker(self.mic.esp_ip)  # for speak(), once Kokoro is added
         self.heard = queue.Queue()                    # sentences heard, oldest first
         threading.Thread(target=self.listen_loop, daemon=True).start()
+        self.ppg = Ppg()                         # PPG sensor data on UDP 5008
 
         # Setting up VADs        
         self.stop = 0               # which stop we are at
@@ -205,6 +208,7 @@ class HealthBot(Node):
 
     def get_heartrate_from_ppg(self) -> float:
         """Connect to ESP32 to get data from ppg."""
+        return self.ppg.heart_rate(min_confidence=50)
         
     def get_mood_from_user(self) -> str:
         """Ask the user for their mood on the touchscreen pad."""
