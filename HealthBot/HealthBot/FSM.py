@@ -49,6 +49,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image, LaserScan
+from std_msgs.msg import Float32
 
 # Libraries for RT Audio
 import queue
@@ -61,22 +62,23 @@ from faster_whisper import WhisperModel
 try:
     from esp32_mic_receiver import Esp32Mic
     from esp32_speaker import Esp32Speaker
-    from ppg_receiver import Ppg
+
 except ImportError:
     # this is for when it is ran as a ROS node
     from HealthBot.esp32_mic_receiver import Esp32Mic
     from HealthBot.esp32_speaker import Esp32Speaker
-    from HealthBot.ppg_receiver import Ppg
 
 # --- Topics ---
 IMAGE_TOPIC = '/camera/image_raw'
 VOICE_TOPIC = '/microphone'
 SPEAKER_TOPIC = '/speaker'
+PPG_HR_TOPIC = 'ppg/heart_rate'   # published by ppg_node (std_msgs/Float32, BPM)
 
 # --- Paths/Ports ---
 
 # --- Constants ---
 TIMEOUT_UNTIL_SLEEP = 30*60  # 30 minutes
+PPG_MAX_AGE = 3.0            # seconds before a PPG reading counts as stale
 
 # --- Voice Parameters ---
 SAMPLE_RATE = 16000
@@ -102,7 +104,7 @@ COMMANDS = {
 }
 
 # --- Avoid these words ---
-AVOID_WORDS = ['Thank You.', 'Thanks for watching!', 'Thank you.', 'Cough', 
+AVOID_WORDS = ['Thank You.', 'Thanks for watching!', 'Thank you.', 'Cough',
                '.', 'You']
 MOODS = []
 
@@ -134,13 +136,22 @@ class HealthBot(Node):
         self.speaker = Esp32Speaker(self.mic.esp_ip)  # for speak(), once Kokoro is added
         self.heard = queue.Queue()                    # sentences heard, oldest first
         threading.Thread(target=self.listen_loop, daemon=True).start()
-        self.ppg = Ppg()                         # PPG sensor data on UDP 5008
 
-        # Setting up VADs        
+        # PPG heart rate from ppg_node
+        self.ppg_hr = 0.0
+        self.ppg_time = 0.0
+        self.create_subscription(Float32, PPG_HR_TOPIC, self.ppg_cb, 10)
+
+        # Setting up VADs
         self.stop = 0               # which stop we are at
         self.wait_start = time.time()
         self.frames = 0
         self.create_timer(0.1, self.loop)
+
+    def ppg_cb(self, msg: Float32):
+        """Store the latest heart rate published by ppg_node."""
+        self.ppg_hr = float(msg.data)
+        self.ppg_time = time.time()
 
     def listen(self) -> str:
         """Return the next sentence heard by the ESP32 mic, or '' if none (never waits)."""
@@ -207,9 +218,11 @@ class HealthBot(Node):
         """Connect to arducam to get data from rppg."""
 
     def get_heartrate_from_ppg(self) -> float:
-        """Connect to ESP32 to get data from ppg."""
-        return self.ppg.heart_rate(min_confidence=50)
-        
+        """Latest heart rate from ppg_node, or 0 if none in the last PPG_MAX_AGE s."""
+        if time.time() - self.ppg_time > PPG_MAX_AGE:
+            return 0
+        return self.ppg_hr
+
     def get_mood_from_user(self) -> str:
         """Ask the user for their mood on the touchscreen pad."""
 
@@ -276,7 +289,7 @@ class HealthBot(Node):
 
             # TODO: implement these functions and use them to give user data
             self.get_heartrate_from_mmwave()
-            self.get_heartrate_from_ppg()
+            self.heartrate = self.get_heartrate_from_ppg()
             self.get_heartrate_from_rppg()
             self.speak(words=f'Your heart rate is {self.heartrate}')
             self.state = 'Active'
