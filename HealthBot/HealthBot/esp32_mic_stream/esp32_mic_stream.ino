@@ -55,6 +55,43 @@ const char *FIXED_PC_IP = "192.168.32.121";
 int resPin = 40;
 int mfioPin = 20;
 
+#define PPG_PC_PORT 5008
+#define PPG_INTERVAL_MS 250
+
+struct __attribute__((packed)) PpgPacket {
+  char magic[4];        // "PPG0"
+  uint32_t seq;
+  uint32_t ms;
+  uint16_t heartRate;
+  uint8_t confidence;
+  uint16_t oxygen;
+  uint8_t status;
+};
+
+static uint32_t lastPpgMs = 0;
+static uint32_t ppgSeq = 0;
+
+static void sendPpgIfNeeded() {
+  if (millis() - lastPpgMs < PPG_INTERVAL_MS) return;
+  lastPpgMs = millis();
+
+  body = bioHub.readBpm();
+
+  PpgPacket p;
+  memcpy(p.magic, "PPG0", 4);
+  p.seq = ppgSeq++;
+  p.ms = lastPpgMs;
+  p.heartRate = body.heartRate;
+  p.confidence = body.confidence;
+  p.oxygen = body.oxygen;
+  p.status = body.status;
+
+  // send to the laptop if known, otherwise broadcast so the receiver still gets it
+  udp.beginPacket(haveTarget ? targetIP : broadcastAddress(), PPG_PC_PORT);
+  udp.write((const uint8_t *)&p, sizeof(p));
+  udp.endPacket();
+}
+
 // Takes address, reset pin, and MFIO pin.
 SparkFun_Bio_Sensor_Hub bioHub(resPin, mfioPin); 
 
@@ -469,10 +506,11 @@ void loop() {
     pkt.seq++;
   }
   body = bioHub.readBpm();
-  Serial.print("Heartrate: ");
-  Serial.println(body.heartRate); 
-  Serial.print("Confidence: ");
-  Serial.println(body.confidence); 
+  // Serial.print("Heartrate: ");
+  // Serial.println(body.heartRate); 
+  // Serial.print("Confidence: ");
+  // Serial.println(body.confidence); 
+  sendPpgIfNeeded();
   dumpCsvIfDone();
   printStats();
 }
