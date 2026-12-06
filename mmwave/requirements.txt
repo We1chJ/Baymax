@@ -1,0 +1,1 @@
+pyserial    # USB serial from the XIAO ESP32C6 (on the Pi's system Python: sudo apt install python3-serial)

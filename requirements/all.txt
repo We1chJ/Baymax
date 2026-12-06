@@ -9,3 +9,5 @@ scikit-image
 scikit-learn
 # Camera mood (emotion/live_emotion.py)
 hsemotion-onnx
+# mmWave radar over USB (mmwave/read_mmwave.py)
+pyserial
