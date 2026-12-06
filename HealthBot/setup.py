@@ -24,7 +24,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'FSM = HealthBot.FSM:main'
+            'FSM = HealthBot.FSM:main',
+            'mmwave = HealthBot.mmwave_node:main',
         ],
     },
 )
