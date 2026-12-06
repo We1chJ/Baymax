@@ -26,6 +26,9 @@ setup(
         'console_scripts': [
             'FSM = HealthBot.FSM:main',
             'mmwave = HealthBot.mmwave_node:main',
+            'camera = HealthBot.camera_node:main',
+            'rppg = HealthBot.rppg_node:main',
+            'emotion = HealthBot.emotion_node:main',
         ],
     },
 )
