@@ -3,7 +3,7 @@ import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Bool, Float32, UInt8
 
-from my_pkg.ppg_receiver import Ppg, FINGER, STATUS   # your file, unchanged
+from HealthBot.ppg_receiver import Ppg, FINGER, STATUS   # your file, unchanged
 
 
 class PpgNode(Node):
