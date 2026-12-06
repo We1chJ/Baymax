@@ -199,12 +199,13 @@ class HealthBot(Node):
     def get_heartrate_from_mmwave(self) -> float:
         """Connect to ESP32 to get data from mmwave."""
 
+
     def get_heartrate_from_rppg(self) -> float:
         """Connect to arducam to get data from rppg."""
 
     def get_heartrate_from_ppg(self) -> float:
         """Connect to ESP32 to get data from ppg."""
-
+        
     def get_mood_from_user(self) -> str:
         """Ask the user for their mood on the touchscreen pad."""
 

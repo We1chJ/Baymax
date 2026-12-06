@@ -4,6 +4,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/stream_buffer.h"
+#include <SparkFun_Bio_Sensor_Hub_Library.h>
+#include <Wire.h>
 
 // ============================ USER SETTINGS ================================
 
@@ -48,6 +50,15 @@ const char *FIXED_PC_IP = "192.168.32.121";
 
 // --- Debug CSV capture ---
 #define CSV_CAPTURE_MS 1000
+
+// --- PPG sensor pins---
+int resPin = 40;
+int mfioPin = 20;
+
+// Takes address, reset pin, and MFIO pin.
+SparkFun_Bio_Sensor_Hub bioHub(resPin, mfioPin); 
+
+bioData body;  
 
 // ===========================================================================
 
@@ -384,7 +395,32 @@ static void dumpCsvIfDone() {
 
 void setup() {
   Serial.begin(115200);
-  delay(300);
+
+  //setting up ppg sensor
+  Wire.begin();
+  int result = bioHub.begin();
+  if (result == 0) // Zero errors!
+    Serial.println("Sensor started!");
+  else
+    Serial.println("Could not communicate with the sensor!");
+ 
+  Serial.println("Configuring Sensor...."); 
+  int error = bioHub.configBpm(MODE_ONE); // Configuring just the BPM settings. 
+  if(error == 0){ // Zero errors!
+    Serial.println("Sensor configured.");
+  }
+  else {
+    Serial.println("Error configuring sensor.");
+    Serial.print("Error: "); 
+    Serial.println(error); 
+  }
+
+  // Data lags a bit behind the sensor, if you're finger is on the sensor when
+  // it's being configured this delay will give some time for the data to catch
+  // up. 
+  Serial.println("Loading up the buffer with data....");
+  delay(4000); 
+
   Serial.println("\nESP32-S3 INMP441 UDP mic streamer + I2S speaker");
 
   setupWiFi();
@@ -432,7 +468,11 @@ void loop() {
     else statSendFails++;
     pkt.seq++;
   }
-
+  body = bioHub.readBpm();
+  Serial.print("Heartrate: ");
+  Serial.println(body.heartRate); 
+  Serial.print("Confidence: ");
+  Serial.println(body.confidence); 
   dumpCsvIfDone();
   printStats();
 }
