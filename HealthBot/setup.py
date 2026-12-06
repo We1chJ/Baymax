@@ -29,6 +29,7 @@ setup(
             'camera = HealthBot.camera_node:main',
             'rppg = HealthBot.rppg_node:main',
             'emotion = HealthBot.emotion_node:main',
+            'face = HealthBot.face_node:main',
         ],
     },
 )
