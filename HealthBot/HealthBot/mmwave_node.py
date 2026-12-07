@@ -80,8 +80,8 @@ class MmWave(Node):
                 continue
             if key in WAVEFORMS:
                 self.get_logger().debug(f'{key}={value}')
-            else:
-                self.get_logger().info(f'{key}={value}')
+            # else:
+            #     self.get_logger().info(f'{key}={value}')
             self.publish(key, value)
 
     def process(self, key: str, value: str) -> str:
