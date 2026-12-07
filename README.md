@@ -6,11 +6,94 @@ The face engine is a Python port of [bloub](https://github.com/jeremy-prt/bloub)
 (MIT, see `LICENSE-bloub`). It runs entirely on the Pi:
 plain Python, Pillow and NumPy, no browser, no Node, no internet.
 
+## Test the camera node (view it in a browser)
+
+On the Pi, terminal 1:
+
+```bash
+cd ~/Baymax
+source /opt/ros/jazzy/setup.bash
+colcon build --packages-select HealthBot --symlink-install
+source install/setup.bash
+ros2 run HealthBot camera
+```
+
+On the Pi, terminal 2:
+
+```bash
+sudo apt install -y ros-jazzy-web-video-server   # first time only
+source /opt/ros/jazzy/setup.bash
+ros2 run web_video_server web_video_server
+```
+
+On the computer, open:
+
+```
+http://192.168.17.1:8080/stream?topic=/camera/image_raw&qos_profile=sensor_data
+http://192.168.17.1:8080/stream?topic=/camera/face&qos_profile=sensor_data
+```
+
+Check the topics (Pi, terminal 3):
+
+```bash
+source /opt/ros/jazzy/setup.bash && source ~/Baymax/install/setup.bash
+ros2 topic list
+ros2 topic hz /camera/image_raw
+ros2 topic echo /camera/face_detected
+```
+
 ## Setup
 
 1. Power up Rasp Pi, and connect to Olin Robotics
 2. On the computer connect to Olin Robotics
 3. Run `ssh baymax@192.168.17.1` (don't do .local to multicast!)
+
+### Camera on the Pi (one time)
+
+The Pi runs Ubuntu 24.04, which has no `python3-picamera2` package, so the camera
+libraries are built from source.
+
+```bash
+# 1. let the baymax user open the camera, then log out and back in (or reboot)
+sudo usermod -aG video baymax
+
+# 2. build tools and packages
+sudo apt install -y git meson ninja-build pkg-config cmake python3-jinja2 python3-yaml python3-ply \
+  libyaml-dev libgnutls28-dev openssl libdw-dev libudev-dev libevent-dev libdrm-dev libfmt-dev \
+  libjpeg-dev libtiff-dev libpng-dev python3-pybind11 pybind11-dev python3-dev libboost-dev \
+  nlohmann-json3-dev python3-numpy python3-opencv opencv-data ros-jazzy-cv-bridge python3-pip libcap-dev
+
+# 3. libpisp (Pi 5 image processing)
+cd ~ && git clone https://github.com/raspberrypi/libpisp.git && cd libpisp
+meson setup build && meson compile -C build && sudo meson install -C build
+
+# 4. Raspberry Pi's libcamera with Python bindings (10-20 min)
+cd ~ && git clone https://github.com/raspberrypi/libcamera.git && cd libcamera
+meson setup build --buildtype=release \
+  -Dpipelines=rpi/vc4,rpi/pisp -Dipas=rpi/vc4,rpi/pisp \
+  -Dv4l2=enabled -Dgstreamer=disabled -Dtest=false -Dlc-compliance=disabled \
+  -Dcam=enabled -Dqcam=disabled -Ddocumentation=disabled -Dpycamera=enabled
+ninja -C build && sudo ninja -C build install && sudo ldconfig
+cam --list                                  # should list the ov5647
+
+# 5. kmsxx (Picamera2 needs its pykms module to import)
+cd ~ && git clone https://github.com/tomba/kmsxx.git && cd kmsxx
+meson setup build -Dpykms=enabled
+ninja -C build && sudo ninja -C build install && sudo ldconfig
+
+# 6. tell Python where libcamera and pykms were installed
+sudo mkdir -p /usr/local/lib/python3.12/dist-packages
+echo /usr/local/lib/python3/dist-packages | sudo tee /usr/local/lib/python3.12/dist-packages/libcamera.pth
+echo /usr/local/lib/aarch64-linux-gnu/python3.12/site-packages | sudo tee /usr/local/lib/python3.12/dist-packages/pykms.pth
+
+# 7. Picamera2 (the numpy pin keeps pip from upgrading numpy, which would break ROS cv_bridge)
+pip install --user --break-system-packages picamera2 \
+  "numpy==$(python3 -c 'import numpy; print(numpy.__version__)')"
+
+# 8. check
+python3 -c "from picamera2 import Picamera2; print(Picamera2.global_camera_info())"
+python3 ~/Baymax/scripts/test_arducam.py --no-lcd
+```
 
 ## Try it on the Mac
 
