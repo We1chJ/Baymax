@@ -92,6 +92,7 @@ class MmWave(Node):
             name, value = m.groups()
             key = key_for(name)
             if key:
+                self.get_logger().info(f'{key}={value}  ({name})')
                 self.publish(key, value)
 
     def process(self, key: str, value: str) -> str:
