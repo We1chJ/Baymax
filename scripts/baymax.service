@@ -10,6 +10,8 @@ WorkingDirectory=/home/baymax/Baymax
 # '+' runs these as root: stop the console cursor blinking and the screen blanking
 ExecStartPre=+/bin/sh -c 'echo 0 > /sys/class/graphics/fbcon/cursor_blink || true'
 ExecStartPre=+/bin/sh -c 'setterm --blank 0 --cursor off > /dev/tty1 < /dev/tty1 || true'
+# detach the text console from the LCD, or late boot messages stay drawn over the face
+ExecStartPre=+/bin/sh -c 'for v in /sys/class/vtconsole/vtcon*; do grep -q "frame buffer" $$v/name && echo 0 > $$v/bind; done; true'
 ExecStart=/usr/bin/python3 /home/baymax/Baymax/run.py --display fb
 Restart=on-failure
 
