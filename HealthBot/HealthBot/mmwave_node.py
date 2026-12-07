@@ -1,52 +1,42 @@
 #!/usr/bin/env python3
 """ROS node for the Seeed MR60BHA2 60GHz mmWave kit (USB serial plugged onto the Pi).
 
-Reads the ESPHome log lines the kit prints over USB (same parsing as
-mmwave/read_mmwave.py) and publishes each reading as it arrives:
+Reads the "key:value" lines printed by mmWave60GHz/mmWave_test60GHz_copy.ino
+(e.g. "heart_rate:80.00") and publishes each reading as it arrives:
 
-    /mmwave/heart_rate   std_msgs/Float32   bpm
-    /mmwave/breath_rate  std_msgs/Float32   breaths per minute
-    /mmwave/distance     std_msgs/Float32   as the sensor reports it
-    /mmwave/people       std_msgs/Int32     number of targets
-    /mmwave/presence     std_msgs/Bool      someone in front of the sensor
+    /mmwave/heart_rate       std_msgs/Float32   bpm
+    /mmwave/heart_rate_mean  std_msgs/Float32   running mean bpm since the XIAO booted
+    /mmwave/breath_rate      std_msgs/Float32   breaths per minute
+    /mmwave/distance         std_msgs/Float32   as the sensor reports it
+    /mmwave/presence         std_msgs/Bool      someone in front of the sensor
+    /mmwave/total_phase      std_msgs/Float32   raw chest-motion waveform
+    /mmwave/breath_phase     std_msgs/Float32   breathing waveform (shape, not a rate)
+    /mmwave/heart_phase      std_msgs/Float32   heartbeat waveform (shape, not a rate)
 
     ros2 run HealthBot mmwave
     ros2 run HealthBot mmwave --ros-args -p port:=/dev/ttyACM1
 """
 import glob
-import re
 
 import rclpy
 from rclpy.node import Node
 import serial
-from std_msgs.msg import Bool, Float32, Int32
+from std_msgs.msg import Bool, Float32
 
-# --- Topics ---
+# --- Topics: sketch key -> (topic, message type) ---
 TOPICS = {
-    'heart': ('/mmwave/heart_rate', Float32),
-    'breath': ('/mmwave/breath_rate', Float32),
+    'heart_rate': ('/mmwave/heart_rate', Float32),
+    'heart_rate_mean': ('/mmwave/heart_rate_mean', Float32),
+    'breath_rate': ('/mmwave/breath_rate', Float32),
     'distance': ('/mmwave/distance', Float32),
-    'people': ('/mmwave/people', Int32),
     'presence': ('/mmwave/presence', Bool),
+    'total_phase': ('/mmwave/total_phase', Float32),
+    'breath_phase': ('/mmwave/breath_phase', Float32),
+    'heart_phase': ('/mmwave/heart_phase', Float32),
 }
 
-# 'Name': Sending state 72.0  (sensors)   /   'Name': New state is ON  (binary sensors)
-STATE = re.compile(r"'([^']+)': (?:Sending state|New state is) (\S+)")
-ANSI = re.compile(r'\x1b\[[0-9;]*m')    # ESPHome colours its log lines
-
-# Which reading a sensor name belongs to (names come from Seeed's ESPHome config, matched loosely)
-KEYS = [('heart', 'heart'), ('respir', 'breath'), ('breath', 'breath'),
-        ('distance', 'distance'), ('target', 'people'), ('person', 'presence'),
-        ('presence', 'presence')]
-
-
-def key_for(name: str):
-    """Return the reading a sensor name belongs to, or None."""
-    lower = name.lower()
-    for word, key in KEYS:
-        if word in lower:
-            return key
-    return None
+# Waveforms arrive ~10 times a second, so they are only logged at debug level
+WAVEFORMS = {'total_phase', 'breath_phase', 'heart_phase'}
 
 
 def find_port() -> str:
@@ -85,15 +75,14 @@ class MmWave(Node):
         self.buf += self.ser.read(self.ser.in_waiting)
         *lines, self.buf = self.buf.split(b'\n')
         for raw in lines:
-            line = ANSI.sub('', raw.decode(errors='replace')).strip()
-            m = STATE.search(line)
-            if not m:
+            key, _, value = raw.decode(errors='replace').strip().partition(':')
+            if key not in TOPICS:  # boot messages and anything else the XIAO prints
                 continue
-            name, value = m.groups()
-            key = key_for(name)
-            if key:
-                self.get_logger().info(f'{key}={value}  ({name})')
-                self.publish(key, value)
+            if key in WAVEFORMS:
+                self.get_logger().debug(f'{key}={value}')
+            else:
+                self.get_logger().info(f'{key}={value}')
+            self.publish(key, value)
 
     def process(self, key: str, value: str) -> str:
         """Process the reading"""
@@ -106,9 +95,7 @@ class MmWave(Node):
         msg_type = TOPICS[key][1]
         try:
             if msg_type is Bool:
-                msg = Bool(data=value.upper() in ('ON', 'TRUE', '1'))
-            elif msg_type is Int32:
-                msg = Int32(data=int(float(value)))
+                msg = Bool(data=value.strip() == '1')
             else:
                 msg = Float32(data=float(value))
         except ValueError:
