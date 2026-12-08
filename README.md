@@ -1,5 +1,7 @@
 # Baymax
 
+plug in the power for tpsekaer into the wall constant power supply. Battery bank will go idle and not supply enough current after a while
+
 HealthBot: a Raspberry Pi 5 robot that reads heart rate (fingertip PPG, camera
 rPPG, 60 GHz mmWave), mood and voice, and shows an animated face on a 3.5" LCD. The face engine is a
 Python port of [bloub](https://github.com/jeremy-prt/bloub) (MIT, see `LICENSE-bloub`).

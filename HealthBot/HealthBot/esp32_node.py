@@ -29,6 +29,7 @@ import threading
 import time
 
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 import serial
 from std_msgs.msg import Bool, Float32, Int16MultiArray, UInt8
@@ -256,11 +257,11 @@ def main():
     node = Esp32Node()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass  # Ctrl+C or kill: rclpy may already have shut down
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 
 
 if __name__ == '__main__':

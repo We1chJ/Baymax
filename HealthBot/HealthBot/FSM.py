@@ -58,6 +58,14 @@ import numpy as np
 import webrtcvad
 from faster_whisper import WhisperModel
 
+# Text to speech
+import array
+from scipy.signal import resample_poly
+try:
+    from piper_tts import PiperVoice
+except ImportError:
+    PiperVoice = None  # Piper not installed: speak() only prints
+
 # --- Topics ---
 IMAGE_TOPIC = '/camera/image_raw'
 VOICE_TOPIC = '/microphone'       # esp32 node (std_msgs/Int16MultiArray, 16 kHz mono)
@@ -106,6 +114,9 @@ FRAME_SIZE = int(SAMPLE_RATE * FRAME_DURATION_MS / 1000)
 VAD_MODE = 3
 SILENCE_LIMIT_SEC = 0.5     # pause that ends a sentence
 MIN_SPEECH_SEC = 0.1
+VOICE_PATH = os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                          'test_tts', 'en_US-lessac-medium.onnx')  # Piper voice for speak()
+SPEAKER_VOLUME = 1.0        # gain on speak() audio: 0.5 = half the amplitude
 
 # --- Voice commands: a waking word plus a phrase ---
 WAKE_WORDS = ['baymax', 'bay max', 'navi', 'navy', 'babymax']  # Whisper often writes Navi as "Navy"
@@ -156,6 +167,17 @@ class HealthBot(Node):
                                  lambda msg: self.mic_audio.put(msg.data.tobytes()), 50)
         self.speaker_pub = self.create_publisher(Int16MultiArray, SPEAKER_TOPIC, 10)  # for speak()
         self.heard = queue.Queue()                    # sentences heard, oldest first
+
+        # Text to speech: speak_loop turns queued sentences into audio, so loop() never waits
+        self.voice = None
+        self.to_say = queue.Queue()                   # sentences waiting to be spoken
+        if PiperVoice is None:
+            self.get_logger().warn('piper_tts not installed: speak() will only print')
+        elif not os.path.exists(VOICE_PATH):
+            self.get_logger().warn(f'no Piper voice at {VOICE_PATH}: speak() will only print')
+        else:
+            self.voice = PiperVoice.load(VOICE_PATH)
+            threading.Thread(target=self.speak_loop, daemon=True).start()
         threading.Thread(target=self.listen_loop, daemon=True).start()
 
         # Sensor topics: each callback stores the latest value and when it arrived
@@ -256,8 +278,23 @@ class HealthBot(Node):
         return ''
 
     def speak(self, words: str = ''):
-        """Connect the ESP32_Bridge to listen the audio for the speakers."""
-        print(words)
+        """Say words on the ESP32 speaker (see speak_loop); returns right away."""
+        words = ' '.join(words.split())  # drop the newlines/indents of multi-line strings
+        print(f'Saying: {words}')
+        if self.voice and words:
+            self.to_say.put(words)
+
+    def speak_loop(self):
+        """Background thread: Piper text -> 16 kHz audio -> SPEAKER_TOPIC, one sentence at a time."""
+        while True:
+            words = self.to_say.get()
+            chunks = list(self.voice.synthesize(words))
+            if not chunks:
+                continue
+            audio = np.concatenate([c.audio_int16_array for c in chunks]).astype(np.float32)
+            audio = resample_poly(audio, SAMPLE_RATE, chunks[0].sample_rate)  # Piper is 22.05 kHz
+            audio = np.clip(audio * SPEAKER_VOLUME, -32768, 32767).astype(np.int16)
+            self.speaker_pub.publish(Int16MultiArray(data=array.array('h', audio.tobytes())))
 
     def get_button(self) -> bool:
         """Connect to the hardware to listen for ON/OFF switch data."""
