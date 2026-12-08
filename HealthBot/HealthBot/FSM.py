@@ -94,6 +94,10 @@ HR_SIGMA = {PPG_HR_TOPIC: 3.0, MMWAVE_HR_TOPIC: 7.0, RPPG_HR_TOPIC: 8.0}
 HR_RANGE = (40, 180)         # BPM outside this is a bad reading
 OUTLIER_BPM = 15             # with 3 readings, drop any this far from the middle one
 MMWAVE_RANGE_CM = (40, 150)  # mmWave heart rate is only trusted at this distance (cm)
+# Method 2, 1-D Kalman filter (R = sigma^2 from HR_SIGMA)
+KF_Q = 1.0                   # BPM^2 per second the heart rate may drift: bigger = follows faster, noisier
+KF_GATE = 3.0                # reject a reading more than this many sigma from the estimate
+KF_RESET_SEC = 10.0          # no reading accepted for this long -> start over from the next one
 
 # FSM state -> (face state, expression or None) shown on the LCD; expressions only show in idle
 FACES = {
@@ -178,6 +182,11 @@ class HealthBot(Node):
         self.face_for = None        # FSM state the face was last set for
 
         # Fused heart rate, once a second (see ekf)
+        self.kf_x = None            # Kalman estimate of the heart rate (BPM), None = not started
+        self.kf_P = 0.0             # its variance (BPM^2): how unsure the estimate is
+        self.kf_t = 0.0             # time of the last predict
+        self.kf_last_accept = 0.0   # time a reading was last accepted
+        self.kf_used = {}           # topic -> arrival time of the last reading already used
         self.fused_pub = self.create_publisher(Float32, FUSED_HR_TOPIC, 10)
         self.create_timer(1.0, self.publish_fused)
 
@@ -289,25 +298,72 @@ class HealthBot(Node):
 
     def ekf(self) -> float:
         """
-        Fuse the PPG, rPPG and mmWave heart rates into one BPM, or 0 if none is usable.
+        Fuse the PPG, rPPG and mmWave heart rates into one BPM, or 0 if none is usable yet.
 
-        Not an EKF yet: drops stale, out-of-range and outlier readings, then takes the
-        average weighted by 1/sigma^2 (HR_SIGMA), so the more accurate sensors count more.
+        Method 2, 1-D Kalman filter: keeps one estimate of the heart rate (kf_x) and how
+        unsure it is (kf_P). Time passing makes it less sure (kf_predict); each new reading
+        pulls the estimate toward it, more for accurate sensors (small HR_SIGMA) and less
+        when the estimate is already sure (kf_update). Readings far off are rejected.
         """
-        readings = {topic: self.fresh(topic, 0, log=False) for topic in HR_SIGMA}
+        # --- Method 1: weighted average of the latest readings (kept for comparison) ---
+        # Drops stale, out-of-range and outlier readings, then averages the rest weighted
+        # by 1/sigma^2 (HR_SIGMA). No memory between calls.
+        #
+        # readings = {topic: self.fresh(topic, 0, log=False) for topic in HR_SIGMA}
+        # distance = self.fresh(MMWAVE_DISTANCE_TOPIC, 0, log=False)
+        # if not MMWAVE_RANGE_CM[0] <= distance <= MMWAVE_RANGE_CM[1]:
+        #     readings[MMWAVE_HR_TOPIC] = 0  # too near or too far for a reliable heartbeat
+        # readings = {t: hr for t, hr in readings.items() if HR_RANGE[0] <= hr <= HR_RANGE[1]}
+        #
+        # if len(readings) >= 3:  # one sensor far from the other two is likely wrong
+        #     middle = float(np.median(list(readings.values())))
+        #     readings = {t: hr for t, hr in readings.items() if abs(hr - middle) <= OUTLIER_BPM}
+        # if not readings:
+        #     return 0.0
+        #
+        # weights = {t: 1 / HR_SIGMA[t] ** 2 for t in readings}
+        # return sum(weights[t] * hr for t, hr in readings.items()) / sum(weights.values())
+
+        # --- Method 2: 1-D Kalman filter ---
+        now = time.time()
+        if self.kf_x is not None:
+            self.kf_predict(now)
+
         distance = self.fresh(MMWAVE_DISTANCE_TOPIC, 0, log=False)
-        if not MMWAVE_RANGE_CM[0] <= distance <= MMWAVE_RANGE_CM[1]:
-            readings[MMWAVE_HR_TOPIC] = 0  # too near or too far for a reliable heartbeat
-        readings = {t: hr for t, hr in readings.items() if HR_RANGE[0] <= hr <= HR_RANGE[1]}
+        for topic, sigma in HR_SIGMA.items():
+            value, when = self.latest.get(topic, (0, 0.0))
+            if when <= self.kf_used.get(topic, 0.0) or now - when > MAX_AGE:
+                continue  # nothing new from this sensor: each reading is used only once
+            self.kf_used[topic] = when
+            if not HR_RANGE[0] <= value <= HR_RANGE[1]:
+                continue
+            if topic == MMWAVE_HR_TOPIC and not MMWAVE_RANGE_CM[0] <= distance <= MMWAVE_RANGE_CM[1]:
+                continue  # too near or too far for a reliable heartbeat
+            if self.kf_update(value, sigma ** 2, now):
+                self.kf_last_accept = now
 
-        if len(readings) >= 3:  # one sensor far from the other two is likely wrong
-            middle = float(np.median(list(readings.values())))
-            readings = {t: hr for t, hr in readings.items() if abs(hr - middle) <= OUTLIER_BPM}
-        if not readings:
-            return 0.0
+        if self.kf_x is not None and now - self.kf_last_accept > KF_RESET_SEC:
+            self.kf_x = None  # stuck rejecting everything (or no data): restart from the next reading
+        return self.kf_x or 0.0
 
-        weights = {t: 1 / HR_SIGMA[t] ** 2 for t in readings}
-        return sum(weights[t] * hr for t, hr in readings.items()) / sum(weights.values())
+    def kf_predict(self, now: float):
+        """Kalman predict: the heart rate may have drifted since the last step, so be less sure."""
+        self.kf_P += KF_Q * (now - self.kf_t)
+        self.kf_t = now
+
+    def kf_update(self, z: float, R: float, now: float) -> bool:
+        """Kalman update with reading z of variance R; return False if it was rejected as an outlier."""
+        if self.kf_x is None:  # first reading: start from it, as unsure as the sensor
+            self.kf_x, self.kf_P, self.kf_t = z, R, now
+            return True
+        y = z - self.kf_x            # innovation: how far the reading is from the estimate
+        S = self.kf_P + R            # expected spread of y
+        if y * y > KF_GATE ** 2 * S:
+            return False             # more than KF_GATE sigma off: likely a bad reading
+        K = self.kf_P / S            # Kalman gain (0..1): how much to trust this reading
+        self.kf_x += K * y
+        self.kf_P *= 1 - K
+        return True
 
     def publish_fused(self):
         """Publish the fused heart rate on FUSED_HR_TOPIC, if any sensor gave a usable one."""
