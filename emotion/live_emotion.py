@@ -12,7 +12,7 @@ Pipeline:
      scores 8 emotions.
   3. Scores are averaged over the last SMOOTH_SEC seconds and grouped into a few moods.
   4. The mood only changes when it is clearly ahead and has been held for HOLD_SEC.
-  5. With --send, each mood change becomes a UDP command for the face (run.py listens on 5005).
+  5. With --send, each mood change becomes a UDP command for the face (run.py listens on 5010).
 """
 import argparse
 import socket
@@ -51,7 +51,7 @@ def main():
     p = argparse.ArgumentParser(description="Live mood from the camera")
     p.add_argument("--camera", type=int, default=0, help="OpenCV camera index")
     p.add_argument("--send", action="store_true", help="send mood changes to a running face (run.py)")
-    p.add_argument("--port", type=int, default=5005, help="the face's UDP command port")
+    p.add_argument("--port", type=int, default=5010, help="the face's UDP command port")
     args = p.parse_args()
 
     fer = HSEmotionRecognizer(model_name=MODEL)

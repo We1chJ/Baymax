@@ -9,7 +9,7 @@ import time
 
 from .face import COLORS, EXPRESSIONS, SEQUENCE, SHAPES, STATE_BY_ID, Face
 
-DEFAULT_PORT = 5005
+DEFAULT_PORT = 5010
 
 
 class App:

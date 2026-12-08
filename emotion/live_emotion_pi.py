@@ -39,7 +39,7 @@ def main():
     p.add_argument("--rotate", type=int, choices=[0, 90, 180, 270], default=0)
     p.add_argument("--no-lcd", action="store_true", help="don't draw, just print the mood")
     p.add_argument("--send", action="store_true", help="send mood changes to the running face (run.py)")
-    p.add_argument("--port", type=int, default=5005, help="the face's UDP command port")
+    p.add_argument("--port", type=int, default=5010, help="the face's UDP command port")
     args = p.parse_args()
 
     from picamera2 import Picamera2

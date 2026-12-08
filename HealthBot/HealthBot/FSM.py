@@ -147,9 +147,10 @@ class HealthBot(Node):
         # Setting up Voice models
         self.model = WhisperModel('base', device='cpu', compute_type='int8')
 
-        # ESP32 mic and speaker (waits here until the ESP32 is heard from)
-        self.mic = Esp32Mic()
-        self.speaker = Esp32Speaker(self.mic.esp_ip)  # for speak(), once Kokoro is added
+        # ESP32 mic and speaker: set up by listen_loop once the ESP32 is heard from,
+        # so FSM runs (and reads the sensors) even with no mic connected
+        self.mic = None
+        self.speaker = None                           # for speak(), once Kokoro is added
         self.heard = queue.Queue()                    # sentences heard, oldest first
         threading.Thread(target=self.listen_loop, daemon=True).start()
 
@@ -202,6 +203,8 @@ class HealthBot(Node):
         Collects 30 ms frames while someone talks. Once they pause for
         SILENCE_LIMIT_SEC, the sentence is transcribed and queued for listen().
         """
+        self.mic = Esp32Mic()  # waits here until the ESP32 is heard from
+        self.speaker = Esp32Speaker(self.mic.esp_ip)
         vad = webrtcvad.Vad(VAD_MODE)
         speech = []  # frames of the sentence being spoken
         quiet = 0    # frames of silence since the last speech

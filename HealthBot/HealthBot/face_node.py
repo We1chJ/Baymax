@@ -2,7 +2,7 @@
 """ROS node for Baymax's face on the LCD: forward /face/* topics to the running face.
 
 The face itself is drawn by run.py (baymax.service on the Pi), which takes text
-commands over UDP on 127.0.0.1:5005. This node turns topics into those commands,
+commands over UDP on 127.0.0.1:5010. This node turns topics into those commands,
 so FSM decides what to show and never touches the screen.
 
     /face/state        std_msgs/String   idle, thinking, wink, wide, notify, exclaim, sleep, ...
@@ -35,7 +35,7 @@ class Face(Node):
     def __init__(self):
         """Open the UDP socket and subscribe to the face topics."""
         super().__init__('face')
-        self.addr = ('127.0.0.1', self.declare_parameter('port', 5005).value)
+        self.addr = ('127.0.0.1', self.declare_parameter('port', 5010).value)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.state = None  # last state sent (None until the first one)
 
