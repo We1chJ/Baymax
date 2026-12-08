@@ -1,25 +1,31 @@
-#include <WiFi.h>
-#include <WiFiUdp.h>
+// ESP32-S3 (N16R8) I/O board for HealthBot, connected to the Pi by one USB cable.
+//
+//   INMP441 mic  --I2S-->  ESP32  --USB serial-->  Pi   (mic audio, PPG readings, log text)
+//   MAX98357A    <--I2S--  ESP32  <--USB serial--  Pi   (speaker audio)
+//   MAX32664 PPG --I2C-->  ESP32
+//
+// Plug the Pi into the board's native "USB" port (shows as 303a:1001 in lsusb).
+// Arduino IDE: Tools -> USB CDC On Boot -> Enabled
+//              Tools -> USB Mode -> Hardware CDC and JTAG
+//
+// Every message in both directions is one frame:
+//   0xA5 0x5A | payload length (uint16, little-endian) | payload | XOR of payload bytes
+// Payloads start with a 4-byte tag:
+//   "AUD0"  ESP32 -> Pi   mic audio   (AudioPacket below)
+//   "PPG0"  ESP32 -> Pi   PPG reading (PpgPacket below)
+//   "LOG0"  ESP32 -> Pi   a line of log text
+//   "SPK0"  Pi -> ESP32   speaker audio, 16-bit mono PCM at SAMPLE_RATE
+// Nothing else may be printed to Serial: plain text would corrupt the stream.
+
 #include "driver/i2s_std.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/stream_buffer.h"
 #include <SparkFun_Bio_Sensor_Hub_Library.h>
 #include <Wire.h>
+#include <stdarg.h>
 
 // ============================ USER SETTINGS ================================
-
-#define USE_AP_MODE 0
-
-const char *WIFI_SSID = "OLIN-DEVICES";
-const char *WIFI_PASS = "Design&Build&Test@Olin#2026";
-
-const char *AP_SSID = "ESP32-Mic";
-const char *AP_PASS = "micstream123";
-
-const char *FIXED_PC_IP = "192.168.32.121";
-
-#define WIFI_TX_POWER WIFI_POWER_11dBm
 
 // --- Shared I2S Pins (ESP32-S3 N16R8) ---
 #define I2S_BCLK_PIN 4
@@ -42,21 +48,27 @@ const char *FIXED_PC_IP = "192.168.32.121";
 #define MIC_MUTE_HOLD_MS 400
 #define SPK_BOOT_BEEP 1
 
-// --- UDP ports ---
-#define ESP_PORT 5006
-#define PC_PORT 5005
-#define SPK_UDP_PORT 5007
-#define CLIENT_TIMEOUT_MS 5000
+// --- USB serial link ---
+#define SERIAL_BUFFER_BYTES 4096   // USB TX and RX buffers
+#define MAX_PAYLOAD 1024
+#define STATS_INTERVAL_MS 5000
 
-// --- Debug CSV capture ---
-#define CSV_CAPTURE_MS 1000
-
-// --- PPG sensor pins---
+// --- PPG sensor (SparkFun MAX30101 + MAX32664) ---
+// SDA/SCL use the board's default I2C pins (GPIO 8 / 9 on most ESP32-S3 boards).
+// MFIO must not be GPIO 19/20: those are the native USB data lines.
 int resPin = 40;
-int mfioPin = 20;
-
-#define PPG_PC_PORT 5008
+int mfioPin = 15;
 #define PPG_INTERVAL_MS 250
+
+// ===========================================================================
+
+struct __attribute__((packed)) AudioPacket {
+  char magic[4];        // "AUD0"
+  uint32_t seq;
+  uint16_t sampleRate;
+  uint16_t numSamples;
+  int16_t samples[SAMPLES_PER_PACKET];
+};
 
 struct __attribute__((packed)) PpgPacket {
   char magic[4];        // "PPG0"
@@ -68,8 +80,102 @@ struct __attribute__((packed)) PpgPacket {
   uint8_t status;
 };
 
+// Takes reset pin and MFIO pin.
+SparkFun_Bio_Sensor_Hub bioHub(resPin, mfioPin);
+bioData body;
+
 static uint32_t lastPpgMs = 0;
 static uint32_t ppgSeq = 0;
+
+// Full-duplex I2S handles sharing BCLK (GPIO4) and WS (GPIO5)
+static i2s_chan_handle_t txHandle = nullptr;   // speaker
+static i2s_chan_handle_t rxHandle = nullptr;   // mic
+
+// 32-bit stereo frames used on the shared bus (2 x int32_t per audio frame)
+static int32_t rawRxStereo[SAMPLES_PER_PACKET * 2];
+static AudioPacket pkt;
+
+static StreamBufferHandle_t spkBuf = nullptr;
+static volatile uint32_t lastSpeakingMs = 0;
+static volatile uint32_t spkUnderruns = 0;
+
+static float dcPrevIn = 0.0f, dcPrevOut = 0.0f;
+
+static uint32_t statLastMs = 0;
+static uint32_t statPackets = 0, statDropped = 0, statBadFrames = 0;
+static int32_t statPeak = 0;
+
+// ---------------------------------------------------------------------------
+// Framing
+
+// Send one frame, or drop it whole if the USB buffer can't take it right now
+// (Pi not reading). Never blocks, so the mic loop keeps up.
+static bool sendFrame(const void *payload, uint16_t len) {
+  if (Serial.availableForWrite() < len + 5) return false;
+  const uint8_t *p = (const uint8_t *)payload;
+  uint8_t sum = 0;
+  for (uint16_t i = 0; i < len; i++) sum ^= p[i];
+  uint8_t head[4] = {0xA5, 0x5A, (uint8_t)(len & 0xFF), (uint8_t)(len >> 8)};
+  Serial.write(head, 4);
+  Serial.write(p, len);
+  Serial.write(sum);
+  return true;
+}
+
+// printf-style log line, sent to the Pi as a "LOG0" frame
+static void hostLog(const char *fmt, ...) {
+  char buf[200];
+  memcpy(buf, "LOG0", 4);
+  va_list args;
+  va_start(args, fmt);
+  int n = vsnprintf(buf + 4, sizeof(buf) - 4, fmt, args);
+  va_end(args);
+  if (n < 0) return;
+  if (n > (int)sizeof(buf) - 5) n = sizeof(buf) - 5;
+  sendFrame(buf, 4 + n);
+}
+
+// Incoming frame parser state
+static uint8_t rxPayload[MAX_PAYLOAD];
+static uint16_t rxLen = 0, rxPos = 0;
+static uint8_t rxSum = 0;
+static int rxState = 0;  // 0: want 0xA5, 1: want 0x5A, 2: len lo, 3: len hi, 4: payload, 5: checksum
+
+static void handleFrame(const uint8_t *p, uint16_t len) {
+  if (len >= 4 && memcmp(p, "SPK0", 4) == 0) {
+    uint16_t n = (len - 4) & ~1;  // whole 16-bit samples only
+    if (n > 0) xStreamBufferSend(spkBuf, p + 4, n, 0);
+  }
+}
+
+static void checkSerialIn() {
+  while (Serial.available() > 0) {
+    uint8_t b = Serial.read();
+    switch (rxState) {
+      case 0: if (b == 0xA5) rxState = 1; break;
+      case 1: rxState = (b == 0x5A) ? 2 : (b == 0xA5 ? 1 : 0); break;
+      case 2: rxLen = b; rxState = 3; break;
+      case 3:
+        rxLen |= (uint16_t)b << 8;
+        if (rxLen == 0 || rxLen > MAX_PAYLOAD) { statBadFrames++; rxState = 0; break; }
+        rxPos = 0; rxSum = 0; rxState = 4;
+        break;
+      case 4:
+        rxPayload[rxPos++] = b;
+        rxSum ^= b;
+        if (rxPos == rxLen) rxState = 5;
+        break;
+      case 5:
+        if (b == rxSum) handleFrame(rxPayload, rxLen);
+        else statBadFrames++;
+        rxState = 0;
+        break;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// PPG
 
 static void sendPpgIfNeeded() {
   if (millis() - lastPpgMs < PPG_INTERVAL_MS) return;
@@ -85,64 +191,11 @@ static void sendPpgIfNeeded() {
   p.confidence = body.confidence;
   p.oxygen = body.oxygen;
   p.status = body.status;
-
-  // send to the laptop if known, otherwise broadcast so the receiver still gets it
-  udp.beginPacket(haveTarget ? targetIP : broadcastAddress(), PPG_PC_PORT);
-  udp.write((const uint8_t *)&p, sizeof(p));
-  udp.endPacket();
+  sendFrame(&p, sizeof(p));
 }
 
-// Takes address, reset pin, and MFIO pin.
-SparkFun_Bio_Sensor_Hub bioHub(resPin, mfioPin); 
-
-bioData body;  
-
-// ===========================================================================
-
-struct __attribute__((packed)) AudioPacket {
-  char magic[4];
-  uint32_t seq;
-  uint16_t sampleRate;
-  uint16_t numSamples;
-  int16_t samples[SAMPLES_PER_PACKET];
-};
-
-// Full-duplex I2S handles sharing BCLK (GPIO4) and WS (GPIO5)
-static i2s_chan_handle_t txHandle = nullptr;   // speaker
-static i2s_chan_handle_t rxHandle = nullptr;   // mic
-
-// 32-bit stereo frames used on the shared bus (2 x int32_t per audio frame)
-static int32_t rawRxStereo[SAMPLES_PER_PACKET * 2];
-static AudioPacket pkt;
-static WiFiUDP udp;
-static WiFiUDP spkUdp;
-
-static StreamBufferHandle_t spkBuf = nullptr;
-static uint8_t spkPkt[1500];
-static volatile uint32_t lastSpeakingMs = 0;
-static volatile uint32_t spkUnderruns = 0;
-
-static IPAddress targetIP;
-static uint16_t targetPort = PC_PORT;
-static bool haveTarget = false;
-static bool fixedTarget = false;
-static uint32_t lastHelloMs = 0;
-static uint32_t lastBeaconMs = 0;
-
-static float dcPrevIn = 0.0f, dcPrevOut = 0.0f;
-
-static uint32_t statLastMs = 0;
-static uint32_t statPackets = 0, statSendFails = 0;
-static int32_t statPeak = 0;
-
-#define CSV_CAPTURE_SAMPLES (SAMPLE_RATE * CSV_CAPTURE_MS / 1000)
-static int32_t *csvRaw = nullptr;
-static int16_t *csvOut = nullptr;
-static size_t csvCount = 0;
-static bool csvCapturing = false;
-static bool csvStreaming = false;
-
 // ---------------------------------------------------------------------------
+// Audio
 
 static void speakerTask(void *);
 
@@ -202,8 +255,7 @@ static void setupFullDuplexI2S() {
   ESP_ERROR_CHECK(i2s_channel_enable(rxHandle));
 
 #if SPK_BOOT_BEEP
-  Serial.println("Speaker test: playing a 1 s tone (no WiFi involved)");
-  playBootBeep();
+  playBootBeep();  // 1 s tone: proves the amp and speaker work before the Pi is involved
 #endif
 
   xTaskCreatePinnedToCore(speakerTask, "speaker", 4096, nullptr, 5, nullptr, 1);
@@ -247,85 +299,6 @@ static void speakerTask(void *) {
   }
 }
 
-static void setupWiFi() {
-#if USE_AP_MODE
-  WiFi.mode(WIFI_AP);
-  WiFi.softAP(AP_SSID, AP_PASS);
-  WiFi.setTxPower(WIFI_TX_POWER);
-  WiFi.setSleep(false);
-  Serial.printf("Access point \"%s\" started. Connect the laptop to it.\n", AP_SSID);
-  Serial.printf("ESP32 IP: %s\n", WiFi.softAPIP().toString().c_str());
-#else
-  WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  WiFi.setTxPower(WIFI_TX_POWER);
-  Serial.printf("Connecting to \"%s\"", WIFI_SSID);
-  uint32_t start = millis();
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(250);
-    Serial.print('.');
-    if (millis() - start > 20000) {
-      Serial.println("\nStill not connected - check WIFI_SSID / WIFI_PASS. "
-                     "The ESP32 only supports 2.4 GHz networks.");
-      start = millis();
-    }
-  }
-  Serial.printf("\nConnected. ESP32 IP: %s  RSSI: %d dBm\n",
-                WiFi.localIP().toString().c_str(), WiFi.RSSI());
-#endif
-}
-
-static IPAddress broadcastAddress() {
-#if USE_AP_MODE
-  return WiFi.softAPBroadcastIP();
-#else
-  return WiFi.broadcastIP();
-#endif
-}
-
-static void checkIncoming() {
-  while (udp.parsePacket() > 0) {
-    char buf[16] = {0};
-    int len = udp.read((uint8_t *)buf, sizeof(buf) - 1);
-    if (len >= 5 && memcmp(buf, "HELLO", 5) == 0 && !fixedTarget) {
-      IPAddress from = udp.remoteIP();
-      uint16_t port = udp.remotePort();
-      if (!haveTarget || from != targetIP || port != targetPort) {
-        Serial.printf("Laptop found at %s:%u - streaming\n", from.toString().c_str(), port);
-      }
-      targetIP = from;
-      targetPort = port;
-      haveTarget = true;
-      lastHelloMs = millis();
-    }
-  }
-
-  if (haveTarget && !fixedTarget && millis() - lastHelloMs > CLIENT_TIMEOUT_MS) {
-    Serial.println("Laptop stopped responding - back to searching");
-    haveTarget = false;
-  }
-}
-
-static void checkSpeakerUdp() {
-  while (spkUdp.parsePacket() > 0) {
-    int n = spkUdp.read(spkPkt, sizeof(spkPkt));
-    n &= ~1;
-    if (n > 0) xStreamBufferSend(spkBuf, spkPkt, n, 0);
-  }
-}
-
-static void sendBeaconIfNeeded() {
-  if (haveTarget) return;
-  if (millis() - lastBeaconMs < 1000) return;
-  lastBeaconMs = millis();
-  udp.beginPacket(broadcastAddress(), PC_PORT);
-  udp.write((const uint8_t *)"ESP32MIC", 8);
-  udp.endPacket();
-  Serial.println("Waiting for laptop (run esp32_mic_receiver.py)...");
-}
-
 static void captureBlock() {
   size_t bytesRead = 0;
   // Read stereo frames (L = index 2*i, R = index 2*i + 1)
@@ -349,12 +322,6 @@ static void captureBlock() {
 
     int32_t a = v < 0 ? -(int32_t)v : v;
     if (a > statPeak) statPeak = a;
-
-    if (csvCapturing && csvCount < CSV_CAPTURE_SAMPLES) {
-      csvRaw[csvCount] = rawWord;
-      csvOut[csvCount] = v;
-      csvCount++;
-    }
   }
   pkt.numSamples = (uint16_t)n;
 
@@ -367,116 +334,44 @@ static void captureBlock() {
 
 static void printStats() {
   uint32_t now = millis();
-  if (now - statLastMs < 2000) return;
+  if (now - statLastMs < STATS_INTERVAL_MS) return;
   float db = statPeak > 0 ? 20.0f * log10f(statPeak / 32768.0f) : -INFINITY;
-  Serial.printf("[%s] peak %6.1f dBFS | sent %lu pkts (%lu failed) | RSSI %d dBm | spk buf %u ms, underruns %lu | heap %lu (min %lu)\n",
-                haveTarget ? "streaming" : "waiting  ", db,
-                (unsigned long)statPackets, (unsigned long)statSendFails,
-                WiFi.getMode() == WIFI_AP ? 0 : WiFi.RSSI(),
-                (unsigned)(xStreamBufferBytesAvailable(spkBuf) * 1000 / (SAMPLE_RATE * 2)),
-                (unsigned long)spkUnderruns,
-                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap());
+  hostLog("mic peak %.1f dBFS | sent %lu pkts, dropped %lu | bad rx frames %lu | spk buf %u ms, underruns %lu | heap %lu",
+          db, (unsigned long)statPackets, (unsigned long)statDropped, (unsigned long)statBadFrames,
+          (unsigned)(xStreamBufferBytesAvailable(spkBuf) * 1000 / (SAMPLE_RATE * 2)),
+          (unsigned long)spkUnderruns, (unsigned long)ESP.getFreeHeap());
   statPeak = 0;
   statPackets = 0;
-  statSendFails = 0;
+  statDropped = 0;
   statLastMs = now;
-}
-
-static void startCsvCapture() {
-  csvRaw = (int32_t *)malloc(CSV_CAPTURE_SAMPLES * sizeof(int32_t));
-  csvOut = (int16_t *)malloc(CSV_CAPTURE_SAMPLES * sizeof(int16_t));
-  if (!csvRaw || !csvOut) {
-    Serial.printf("CSV_ERROR not enough memory for %d samples (largest free block %lu bytes). "
-                  "Lower CSV_CAPTURE_MS.\n",
-                  CSV_CAPTURE_SAMPLES, (unsigned long)ESP.getMaxAllocHeap());
-    free(csvRaw);
-    free(csvOut);
-    csvRaw = nullptr;
-    csvOut = nullptr;
-    return;
-  }
-  csvCount = 0;
-  csvStreaming = haveTarget;
-  csvCapturing = true;
-  Serial.printf("Capturing %d ms of audio for CSV...\n", CSV_CAPTURE_MS);
-}
-
-static void checkSerial() {
-  while (Serial.available() > 0) {
-    char c = Serial.read();
-    if ((c == 'c' || c == 'C') && !csvCapturing) startCsvCapture();
-  }
-}
-
-static void dumpCsvIfDone() {
-  if (!csvCapturing || csvCount < CSV_CAPTURE_SAMPLES) return;
-  csvCapturing = false;
-
-  Serial.printf("CSV_BEGIN samples=%u rate=%d gain=%.1f streaming=%d rssi=%d\n",
-                (unsigned)csvCount, SAMPLE_RATE, MIC_GAIN, (csvStreaming && haveTarget) ? 1 : 0,
-                WiFi.getMode() == WIFI_AP ? 0 : WiFi.RSSI());
-  Serial.println("sample,raw32_hex,mic24,out16");
-  for (size_t i = 0; i < csvCount; i++) {
-    Serial.printf("%u,%08lX,%ld,%d\n", (unsigned)i, (unsigned long)(uint32_t)csvRaw[i],
-                  (long)(csvRaw[i] >> 8), csvOut[i]);
-  }
-  Serial.println("CSV_END");
-
-  free(csvRaw);
-  free(csvOut);
-  csvRaw = nullptr;
-  csvOut = nullptr;
 }
 
 // ---------------------------------------------------------------------------
 
 void setup() {
-  Serial.begin(115200);
+  Serial.setRxBufferSize(SERIAL_BUFFER_BYTES);
+  Serial.setTxBufferSize(SERIAL_BUFFER_BYTES);
+  Serial.begin(115200);         // baud is ignored on native USB
+  Serial.setTxTimeoutMs(0);     // never wait for the Pi: drop instead
 
-  //setting up ppg sensor
+  // setting up ppg sensor
   Wire.begin();
   int result = bioHub.begin();
   if (result == 0) // Zero errors!
-    Serial.println("Sensor started!");
+    hostLog("PPG sensor started");
   else
-    Serial.println("Could not communicate with the sensor!");
- 
-  Serial.println("Configuring Sensor...."); 
-  int error = bioHub.configBpm(MODE_ONE); // Configuring just the BPM settings. 
-  if(error == 0){ // Zero errors!
-    Serial.println("Sensor configured.");
-  }
-  else {
-    Serial.println("Error configuring sensor.");
-    Serial.print("Error: "); 
-    Serial.println(error); 
-  }
+    hostLog("PPG: could not communicate with the sensor (error %d)", result);
 
-  // Data lags a bit behind the sensor, if you're finger is on the sensor when
+  int error = bioHub.configBpm(MODE_ONE); // Configuring just the BPM settings.
+  if (error == 0)
+    hostLog("PPG sensor configured");
+  else
+    hostLog("PPG: error configuring sensor (error %d)", error);
+
+  // Data lags a bit behind the sensor, if your finger is on the sensor when
   // it's being configured this delay will give some time for the data to catch
-  // up. 
-  Serial.println("Loading up the buffer with data....");
-  delay(4000); 
-
-  Serial.println("\nESP32-S3 INMP441 UDP mic streamer + I2S speaker");
-
-  setupWiFi();
-  udp.begin(ESP_PORT);
-  spkUdp.begin(SPK_UDP_PORT);
-  Serial.printf("Speaker: send 16-bit mono %d Hz PCM to %s:%u\n", SAMPLE_RATE,
-#if USE_AP_MODE
-                WiFi.softAPIP().toString().c_str(),
-#else
-                WiFi.localIP().toString().c_str(),
-#endif
-                SPK_UDP_PORT);
-
-  if (strlen(FIXED_PC_IP) > 0 && targetIP.fromString(FIXED_PC_IP)) {
-    fixedTarget = true;
-    haveTarget = true;
-    targetPort = PC_PORT;
-    Serial.printf("Streaming to fixed address %s:%u\n", FIXED_PC_IP, PC_PORT);
-  }
+  // up.
+  delay(4000);
 
   setupFullDuplexI2S();
 
@@ -487,30 +382,18 @@ void setup() {
   pkt.seq = 0;
   pkt.sampleRate = SAMPLE_RATE;
   statLastMs = millis();
+  hostLog("ESP32-S3 ready: mic, speaker and PPG over USB serial");
 }
 
 void loop() {
   captureBlock();
+  checkSerialIn();
 
-  checkIncoming();
-  checkSpeakerUdp();
-  checkSerial();
-  sendBeaconIfNeeded();
+  size_t len = offsetof(AudioPacket, samples) + pkt.numSamples * sizeof(int16_t);
+  if (sendFrame(&pkt, len)) statPackets++;
+  else statDropped++;
+  pkt.seq++;
 
-  if (haveTarget) {
-    size_t len = offsetof(AudioPacket, samples) + pkt.numSamples * sizeof(int16_t);
-    udp.beginPacket(targetIP, targetPort);
-    udp.write((const uint8_t *)&pkt, len);
-    if (udp.endPacket()) statPackets++;
-    else statSendFails++;
-    pkt.seq++;
-  }
-  body = bioHub.readBpm();
-  // Serial.print("Heartrate: ");
-  // Serial.println(body.heartRate); 
-  // Serial.print("Confidence: ");
-  // Serial.println(body.confidence); 
   sendPpgIfNeeded();
-  dumpCsvIfDone();
   printStats();
 }
