@@ -17,7 +17,7 @@ source ~/Baymax/install/setup.bash
 # Build (after pulling or editing code)
 cd ~/Baymax && colcon build --packages-select HealthBot --symlink-install
 
-# Run everything (camera, rppg, emotion, mmwave, ppg, face, FSM)
+# Run everything (all nodes + the face on the LCD; Ctrl+C stops it all)
 ros2 launch HealthBot healthbot.launch.py
 
 # Run one node
@@ -54,6 +54,29 @@ check `ros2 bag record -h`.
 1. Power up the Pi and connect it to Olin Robotics
 2. On the computer, connect to Olin Robotics
 3. Run `ssh baymax@192.168.17.1` (don't use `.local`, multicast doesn't work there)
+
+### Face and IP address on the LCD (one time)
+
+At boot the LCD shows the login screen with the Pi's IP address. The face only
+runs while `ros2 launch HealthBot healthbot.launch.py` is running; Ctrl+C stops it
+and the terminal comes back.
+
+```bash
+# 1. install the face service, but don't start it at boot
+sudo systemctl disable --now baymax
+sudo cp ~/Baymax/scripts/baymax.service /etc/systemd/system/baymax.service
+sudo systemctl daemon-reload
+
+# 2. let the launch file start/stop the face without a password (checked before installing)
+echo 'baymax ALL=(root) NOPASSWD: /usr/bin/systemctl start baymax, /usr/bin/systemctl stop baymax' > /tmp/baymax-face
+sudo visudo -cf /tmp/baymax-face && sudo install -m 440 /tmp/baymax-face /etc/sudoers.d/baymax-face
+
+# 3. show the Wi-Fi IP address on the login screen
+printf '%s\n' 'IP: \4{wlan0}' | sudo tee -a /etc/issue
+```
+
+The IP line is blank if Wi-Fi isn't connected yet; press Enter on a keyboard to
+redraw it.
 
 ### Web video server (one time)
 

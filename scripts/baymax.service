@@ -1,6 +1,7 @@
 [Unit]
 Description=Baymax face on the LCD
 After=multi-user.target
+# Not started at boot: the HealthBot launch file starts and stops it.
 # the login prompt on tty1 would draw over the face
 Conflicts=getty@tty1.service
 
@@ -13,7 +14,8 @@ ExecStartPre=+/bin/sh -c 'setterm --blank 0 --cursor off > /dev/tty1 < /dev/tty1
 # detach the text console from the LCD, or late boot messages stay drawn over the face
 ExecStartPre=+/bin/sh -c 'for v in /sys/class/vtconsole/vtcon*; do grep -q "frame buffer" $$v/name && echo 0 > $$v/bind; done; true'
 ExecStart=/usr/bin/python3 /home/baymax/Baymax/run.py --display fb
+# on stop, give the LCD back to the terminal: reattach the console, clear the face, bring back the login prompt
+ExecStopPost=+/bin/sh -c 'for v in /sys/class/vtconsole/vtcon*; do grep -q "frame buffer" $$v/name && echo 1 > $$v/bind; done; true'
+ExecStopPost=+/bin/sh -c 'echo 1 > /sys/class/graphics/fbcon/cursor_blink; TERM=linux setterm --cursor on --clear all > /dev/tty1 < /dev/tty1; true'
+ExecStopPost=+/usr/bin/systemctl --no-block start getty@tty1.service
 Restart=on-failure
-
-[Install]
-WantedBy=multi-user.target
