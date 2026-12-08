@@ -77,7 +77,7 @@ RPPG_HR_TOPIC = '/rppg/heart_rate'            # rppg_node (std_msgs/Float32, BPM
 MMWAVE_HR_TOPIC = '/mmwave/heart_rate'        # mmwave_node (std_msgs/Float32, BPM)
 MMWAVE_PRESENCE_TOPIC = '/mmwave/presence'    # mmwave_node (std_msgs/Bool)
 MMWAVE_DISTANCE_TOPIC = '/mmwave/distance'    # mmwave_node (std_msgs/Float32, cm)
-FUSED_HR_TOPIC = '/fsm/fused_heart_rate'      # from this node (std_msgs/Float32, BPM), see ekf()
+FUSED_HR_TOPIC = '/fsm/fused_heart_rate'      # from this node (std_msgs/Float32, BPM), see fuse_heart_rate()
 MOOD_TOPIC = '/emotion/mood'                  # emotion_node (std_msgs/String)
 FACE_STATE_TOPIC = '/face/state'              # to face_node (std_msgs/String)
 FACE_EXPRESSION_TOPIC = '/face/expression'    # to face_node (std_msgs/String)
@@ -88,7 +88,7 @@ FACE_EXPRESSION_TOPIC = '/face/expression'    # to face_node (std_msgs/String)
 TIMEOUT_UNTIL_SLEEP = 30*60  # 30 minutes
 MAX_AGE = 3.0                # seconds before a sensor reading counts as stale
 
-# --- Heart-rate fusion (see ekf) ---
+# --- Heart-rate fusion (see fuse_heart_rate) ---
 # How many BPM each sensor is typically off: rough guesses, replace with measured errors
 HR_SIGMA = {PPG_HR_TOPIC: 3.0, MMWAVE_HR_TOPIC: 7.0, RPPG_HR_TOPIC: 8.0}
 HR_RANGE = (40, 180)         # BPM outside this is a bad reading
@@ -181,7 +181,7 @@ class HealthBot(Node):
         self.face_expression_pub = self.create_publisher(String, FACE_EXPRESSION_TOPIC, 10)
         self.face_for = None        # FSM state the face was last set for
 
-        # Fused heart rate, once a second (see ekf)
+        # Fused heart rate, once a second (see fuse_heart_rate)
         self.kf_x = None            # Kalman estimate of the heart rate (BPM), None = not started
         self.kf_P = 0.0             # its variance (BPM^2): how unsure the estimate is
         self.kf_t = 0.0             # time of the last predict
@@ -296,7 +296,7 @@ class HealthBot(Node):
         mood = self.fresh(MOOD_TOPIC, '')
         return '' if mood == 'away' else mood
 
-    def ekf(self) -> float:
+    def fuse_heart_rate(self) -> float:
         """
         Fuse the PPG, rPPG and mmWave heart rates into one BPM, or 0 if none is usable yet.
 
@@ -367,7 +367,7 @@ class HealthBot(Node):
 
     def publish_fused(self):
         """Publish the fused heart rate on FUSED_HR_TOPIC, if any sensor gave a usable one."""
-        bpm = self.ekf()
+        bpm = self.fuse_heart_rate()
         if bpm:
             self.fused_pub.publish(Float32(data=float(bpm)))
 

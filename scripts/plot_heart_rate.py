@@ -34,7 +34,7 @@ MMWAVE_RANGE_CM = (40, 150)
 KF_Q = 1.0
 KF_GATE = 3.0
 KF_RESET_SEC = 10.0
-KF_STEP_SEC = 1.0  # FSM runs ekf() once a second
+KF_STEP_SEC = 1.0  # FSM runs fuse_heart_rate() once a second
 
 # --- True heart rate per recording (bag folder name) ---
 BAGS = {
@@ -74,7 +74,7 @@ def kalman_fused(series: dict):
     """
     Recompute the fused heart rate with FSM's 1-D Kalman filter (Method 2), once a second.
 
-    Same steps as FSM.ekf(): predict (the estimate gets less sure with time), then update
+    Same steps as FSM.fuse_heart_rate(): predict (the estimate gets less sure with time), then update
     with each new, in-range reading (rejecting ones more than KF_GATE sigma off), and
     restart if nothing is accepted for KF_RESET_SEC. Returns (times, BPM).
     """
