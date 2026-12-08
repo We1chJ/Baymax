@@ -49,7 +49,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image, LaserScan
-from std_msgs.msg import Bool, Float32, String
+from std_msgs.msg import Bool, Float32, Int16MultiArray, String
 
 # Libraries for RT Audio
 import queue
@@ -58,21 +58,11 @@ import numpy as np
 import webrtcvad
 from faster_whisper import WhisperModel
 
-# ESP32 mic + speaker helpers
-try:
-    from esp32_mic_receiver import Esp32Mic
-    from esp32_speaker import Esp32Speaker
-
-except ImportError:
-    # this is for when it is ran as a ROS node
-    from HealthBot.esp32_mic_receiver import Esp32Mic
-    from HealthBot.esp32_speaker import Esp32Speaker
-
 # --- Topics ---
 IMAGE_TOPIC = '/camera/image_raw'
-VOICE_TOPIC = '/microphone'
-SPEAKER_TOPIC = '/speaker'
-PPG_HR_TOPIC = 'ppg/heart_rate'   # published by ppg_node (std_msgs/Float32, BPM)
+VOICE_TOPIC = '/microphone'       # esp32 node (std_msgs/Int16MultiArray, 16 kHz mono)
+SPEAKER_TOPIC = '/speaker'        # to esp32 node (std_msgs/Int16MultiArray, 16 kHz mono)
+PPG_HR_TOPIC = 'ppg/heart_rate'   # published by esp32 node (std_msgs/Float32, BPM)
 RPPG_HR_TOPIC = '/rppg/heart_rate'            # rppg_node (std_msgs/Float32, BPM)
 MMWAVE_HR_TOPIC = '/mmwave/heart_rate'        # mmwave_node (std_msgs/Float32, BPM)
 MMWAVE_PRESENCE_TOPIC = '/mmwave/presence'    # mmwave_node (std_msgs/Bool)
@@ -160,10 +150,11 @@ class HealthBot(Node):
         # Setting up Voice models
         self.model = WhisperModel('base', device='cpu', compute_type='int8')
 
-        # ESP32 mic and speaker: set up by listen_loop once the ESP32 is heard from,
-        # so FSM runs (and reads the sensors) even with no mic connected
-        self.mic = None
-        self.speaker = None                           # for speak(), once Kokoro is added
+        # ESP32 mic and speaker, through the esp32 node
+        self.mic_audio = queue.Queue()                # mic samples (bytes) not yet read by listen_loop
+        self.create_subscription(Int16MultiArray, VOICE_TOPIC,
+                                 lambda msg: self.mic_audio.put(msg.data.tobytes()), 50)
+        self.speaker_pub = self.create_publisher(Int16MultiArray, SPEAKER_TOPIC, 10)  # for speak()
         self.heard = queue.Queue()                    # sentences heard, oldest first
         threading.Thread(target=self.listen_loop, daemon=True).start()
 
@@ -221,18 +212,19 @@ class HealthBot(Node):
 
     def listen_loop(self):
         """
-        Background thread: ESP32 mic -> VAD -> Whisper -> self.heard.
+        Background thread: ESP32 mic (VOICE_TOPIC) -> VAD -> Whisper -> self.heard.
 
         Collects 30 ms frames while someone talks. Once they pause for
         SILENCE_LIMIT_SEC, the sentence is transcribed and queued for listen().
         """
-        self.mic = Esp32Mic()  # waits here until the ESP32 is heard from
-        self.speaker = Esp32Speaker(self.mic.esp_ip)
         vad = webrtcvad.Vad(VAD_MODE)
         speech = []  # frames of the sentence being spoken
         quiet = 0    # frames of silence since the last speech
+        buf = b''    # mic samples received but not yet cut into frames
         while True:
-            frame = self.mic.read(FRAME_SIZE)
+            while len(buf) < 2 * FRAME_SIZE:
+                buf += self.mic_audio.get()  # waits for the esp32 node to publish more
+            frame, buf = buf[:2 * FRAME_SIZE], buf[2 * FRAME_SIZE:]
             if vad.is_speech(frame, SAMPLE_RATE):
                 speech.append(frame)
                 quiet = 0
@@ -284,7 +276,7 @@ class HealthBot(Node):
         return self.fresh(RPPG_HR_TOPIC, 0)
 
     def get_heartrate_from_ppg(self) -> float:
-        """Latest heart rate from ppg_node, or 0 if none in the last MAX_AGE s."""
+        """Latest heart rate from the esp32 node's PPG sensor, or 0 if none in the last MAX_AGE s."""
         return self.fresh(PPG_HR_TOPIC, 0)
 
     def get_mood_from_user(self) -> str:

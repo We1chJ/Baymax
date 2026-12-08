@@ -21,7 +21,7 @@ cd ~/Baymax && colcon build --packages-select HealthBot --symlink-install
 ros2 launch HealthBot healthbot.launch.py
 
 # Run one node
-ros2 run HealthBot <camera|rppg|emotion|mmwave|ppg|face|FSM>
+ros2 run HealthBot <camera|rppg|emotion|mmwave|esp32|face|FSM>
 
 # Record every topic except the camera images (Ctrl+C to stop)
 ros2 bag record -a -x "/camera/.*" -o hr_test
