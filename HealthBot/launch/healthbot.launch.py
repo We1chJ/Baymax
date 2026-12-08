@@ -15,10 +15,10 @@ from launch_ros.actions import Node
 NODES = ['camera', 'rppg', 'emotion', 'mmwave', 'esp32', 'face', 'FSM']
 
 # USB serial ports, from `ls -l /dev/serial/by-id/` on the Pi. '' = auto-detect, but with
-# both boards plugged in, mmwave may grab the ESP32's port: fill these in.
+# both boards plugged in, each node may probe the other's port, so they are pinned here.
 PORTS = {
-    'mmwave': '',
-    'esp32': '',
+    'mmwave': '/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_10:BD:A3:B0:66:E0-if00',
+    'esp32': '/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_1C:DB:D4:78:62:64-if00',
 }
 
 # -n: fail instead of asking for a password if the sudo rule is missing

@@ -156,10 +156,13 @@ class Esp32Node(Node):
                 continue
             reader = FrameReader()
             end = time.monotonic() + 1.5
-            while time.monotonic() < end:
-                if any(True for _ in reader.feed(ser.read(256))):
-                    self.get_logger().info(f'ESP32 found on {port}')
-                    return ser
+            try:
+                while time.monotonic() < end:
+                    if any(True for _ in reader.feed(ser.read(256))):
+                        self.get_logger().info(f'ESP32 found on {port}')
+                        return ser
+            except (serial.SerialException, OSError):
+                pass     # port vanished or another node is reading it (e.g. mmwave)
             ser.close()  # not the ESP32 (e.g. the mmWave board)
         self.get_logger().warn('ESP32 not found on any /dev/ttyACM* port - is it plugged in?',
                                throttle_duration_sec=10.0)
