@@ -76,7 +76,7 @@ PPG_HR_TOPIC = 'ppg/heart_rate'   # published by ppg_node (std_msgs/Float32, BPM
 RPPG_HR_TOPIC = '/rppg/heart_rate'            # rppg_node (std_msgs/Float32, BPM)
 MMWAVE_HR_TOPIC = '/mmwave/heart_rate'        # mmwave_node (std_msgs/Float32, BPM)
 MMWAVE_PRESENCE_TOPIC = '/mmwave/presence'    # mmwave_node (std_msgs/Bool)
-MMWAVE_DISTANCE_TOPIC = '/mmwave/distance'    # mmwave_node (std_msgs/Float32, metres)
+MMWAVE_DISTANCE_TOPIC = '/mmwave/distance'    # mmwave_node (std_msgs/Float32, cm)
 FUSED_HR_TOPIC = '/fsm/fused_heart_rate'      # from this node (std_msgs/Float32, BPM), see ekf()
 MOOD_TOPIC = '/emotion/mood'                  # emotion_node (std_msgs/String)
 FACE_STATE_TOPIC = '/face/state'              # to face_node (std_msgs/String)
@@ -93,7 +93,7 @@ MAX_AGE = 3.0                # seconds before a sensor reading counts as stale
 HR_SIGMA = {PPG_HR_TOPIC: 3.0, MMWAVE_HR_TOPIC: 7.0, RPPG_HR_TOPIC: 8.0}
 HR_RANGE = (40, 180)         # BPM outside this is a bad reading
 OUTLIER_BPM = 15             # with 3 readings, drop any this far from the middle one
-MMWAVE_RANGE_M = (0.4, 1.5)  # mmWave heart rate is only trusted at this distance
+MMWAVE_RANGE_CM = (40, 150)  # mmWave heart rate is only trusted at this distance (cm)
 
 # FSM state -> (face state, expression or None) shown on the LCD; expressions only show in idle
 FACES = {
@@ -296,7 +296,7 @@ class HealthBot(Node):
         """
         readings = {topic: self.fresh(topic, 0, log=False) for topic in HR_SIGMA}
         distance = self.fresh(MMWAVE_DISTANCE_TOPIC, 0, log=False)
-        if not MMWAVE_RANGE_M[0] <= distance <= MMWAVE_RANGE_M[1]:
+        if not MMWAVE_RANGE_CM[0] <= distance <= MMWAVE_RANGE_CM[1]:
             readings[MMWAVE_HR_TOPIC] = 0  # too near or too far for a reliable heartbeat
         readings = {t: hr for t, hr in readings.items() if HR_RANGE[0] <= hr <= HR_RANGE[1]}
 
