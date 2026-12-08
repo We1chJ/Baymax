@@ -95,7 +95,7 @@ HR_RANGE = (40, 180)         # BPM outside this is a bad reading
 OUTLIER_BPM = 15             # with 3 readings, drop any this far from the middle one
 MMWAVE_RANGE_CM = (40, 150)  # mmWave heart rate is only trusted at this distance (cm)
 # Method 2, 1-D Kalman filter (R = sigma^2 from HR_SIGMA)
-KF_Q = 1.0                   # BPM^2 per second the heart rate may drift: bigger = follows faster, noisier
+KF_Q = 1.0                   # processing noise per second, BPM^2 per second the heart rate may drift: bigger = follows faster, noisier
 KF_GATE = 3.0                # reject a reading more than this many sigma from the estimate
 KF_RESET_SEC = 10.0          # no reading accepted for this long -> start over from the next one
 
