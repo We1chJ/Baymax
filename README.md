@@ -1,52 +1,65 @@
 # Baymax
 
-A cute animated face for a Raspberry Pi 5 with a 3.5" SPI LCD (MPI3501, 480×320).
+HealthBot: a Raspberry Pi 5 robot that reads heart rate (fingertip PPG, camera
+rPPG, 60 GHz mmWave), mood and voice, and shows an animated face on a 3.5" LCD. The face engine is a
+Python port of [bloub](https://github.com/jeremy-prt/bloub) (MIT, see `LICENSE-bloub`).
 
-The face engine is a Python port of [bloub](https://github.com/jeremy-prt/bloub)
-(MIT, see `LICENSE-bloub`). It runs entirely on the Pi:
-plain Python, Pillow and NumPy, no browser, no Node, no internet.
+## Handy commands
 
-## Test the camera node (view it in a browser)
-
-On the Pi, terminal 1:
-
-```bash
-cd ~/Baymax
-source /opt/ros/jazzy/setup.bash
-colcon build --packages-select HealthBot --symlink-install
-source install/setup.bash
-ros2 run HealthBot camera
-```
-
-On the Pi, terminal 2:
+Run these on the Pi (`ssh baymax@192.168.17.1`). Every new terminal needs the two
+`source` lines first.
 
 ```bash
-sudo apt install -y ros-jazzy-web-video-server   # first time only
+# Every terminal
 source /opt/ros/jazzy/setup.bash
+source ~/Baymax/install/setup.bash
+
+# Build (after pulling or editing code)
+cd ~/Baymax && colcon build --packages-select HealthBot --symlink-install
+
+# Run everything (camera, rppg, emotion, mmwave, ppg, face, FSM)
+ros2 launch HealthBot healthbot.launch.py
+
+# Run one node
+ros2 run HealthBot <camera|rppg|emotion|mmwave|ppg|face|FSM>
+
+# Record every topic except the camera images (Ctrl+C to stop)
+ros2 bag record -a -x "/camera/.*" -o hr_test
+ros2 bag info hr_test         # what was recorded
+ros2 bag play hr_test         # replay it as if live
+
+# Check topics
+ros2 topic list
+ros2 topic echo /ppg/heart_rate
+ros2 topic echo /rppg/heart_rate
+ros2 topic echo /mmwave/heart_rate
+ros2 topic hz /camera/image_raw
+
+# Live camera stream in a browser
 ros2 run web_video_server web_video_server
 ```
 
-On the computer, open:
+With `web_video_server` running, open these on the computer:
 
 ```
 http://192.168.17.1:8080/stream?topic=/camera/image_raw&qos_profile=sensor_data
 http://192.168.17.1:8080/stream?topic=/camera/face&qos_profile=sensor_data
 ```
 
-Check the topics (Pi, terminal 3):
-
-```bash
-source /opt/ros/jazzy/setup.bash && source ~/Baymax/install/setup.bash
-ros2 topic list
-ros2 topic hz /camera/image_raw
-ros2 topic echo /camera/face_detected
-```
+If `ros2 bag record` rejects `-x`, your ROS version may call it `--exclude-regex`;
+check `ros2 bag record -h`.
 
 ## Setup
 
-1. Power up Rasp Pi, and connect to Olin Robotics
-2. On the computer connect to Olin Robotics
-3. Run `ssh baymax@192.168.17.1` (don't do .local to multicast!)
+1. Power up the Pi and connect it to Olin Robotics
+2. On the computer, connect to Olin Robotics
+3. Run `ssh baymax@192.168.17.1` (don't use `.local`, multicast doesn't work there)
+
+### Web video server (one time)
+
+```bash
+sudo apt install -y ros-jazzy-web-video-server
+```
 
 ### Camera on the Pi (one time)
 
@@ -93,22 +106,6 @@ pip install --user --break-system-packages picamera2 \
 # 8. check
 python3 -c "from picamera2 import Picamera2; print(Picamera2.global_camera_info())"
 python3 ~/Baymax/scripts/test_arducam.py --no-lcd
-```
-
-## Try it on the Mac
-
-```bash
-python3 run.py
-```
-
-Window keys: **←/→** state, **e** expression, **s** shape, **c** colour, **q** quit.
-
-Pick the look from the command line:
-
-```bash
-python3 run.py --state idle --shape pebble --color ink --expression shy
-python3 run.py --cycle                # play through every state
-python3 run.py --paper "#101014"      # dark background
 ```
 
 ## Python environment
