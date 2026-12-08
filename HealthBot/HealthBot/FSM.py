@@ -49,7 +49,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image, LaserScan
-from std_msgs.msg import Float32
+from std_msgs.msg import Bool, Float32, String
 
 # Libraries for RT Audio
 import queue
@@ -73,12 +73,28 @@ IMAGE_TOPIC = '/camera/image_raw'
 VOICE_TOPIC = '/microphone'
 SPEAKER_TOPIC = '/speaker'
 PPG_HR_TOPIC = 'ppg/heart_rate'   # published by ppg_node (std_msgs/Float32, BPM)
+RPPG_HR_TOPIC = '/rppg/heart_rate'            # rppg_node (std_msgs/Float32, BPM)
+MMWAVE_HR_TOPIC = '/mmwave/heart_rate'        # mmwave_node (std_msgs/Float32, BPM)
+MMWAVE_PRESENCE_TOPIC = '/mmwave/presence'    # mmwave_node (std_msgs/Bool)
+MOOD_TOPIC = '/emotion/mood'                  # emotion_node (std_msgs/String)
+FACE_STATE_TOPIC = '/face/state'              # to face_node (std_msgs/String)
+FACE_EXPRESSION_TOPIC = '/face/expression'    # to face_node (std_msgs/String)
 
 # --- Paths/Ports ---
 
 # --- Constants ---
 TIMEOUT_UNTIL_SLEEP = 30*60  # 30 minutes
-PPG_MAX_AGE = 3.0            # seconds before a PPG reading counts as stale
+MAX_AGE = 3.0                # seconds before a sensor reading counts as stale
+
+# FSM state -> (face state, expression or None) shown on the LCD; expressions only show in idle
+FACES = {
+    'Sleep': ('sleep', None),
+    'Idle': ('idle', 'neutral'),
+    'Active': ('idle', 'attentive'),
+    'Ask_Mood': ('notify', None),
+    'Talking': ('idle', 'happy'),
+    'Diagnosis': ('thinking', None),
+}
 
 # --- Voice Parameters ---
 SAMPLE_RATE = 16000
@@ -137,10 +153,19 @@ class HealthBot(Node):
         self.heard = queue.Queue()                    # sentences heard, oldest first
         threading.Thread(target=self.listen_loop, daemon=True).start()
 
-        # PPG heart rate from ppg_node
-        self.ppg_hr = 0.0
-        self.ppg_time = 0.0
-        self.create_subscription(Float32, PPG_HR_TOPIC, self.ppg_cb, 10)
+        # Sensor topics: each callback stores the latest value and when it arrived
+        self.latest = {}  # topic -> (value, time.time() it arrived)
+        for topic, msg_type in [(PPG_HR_TOPIC, Float32), (RPPG_HR_TOPIC, Float32),
+                                (MMWAVE_HR_TOPIC, Float32), (MMWAVE_PRESENCE_TOPIC, Bool),
+                                (MOOD_TOPIC, String)]:
+            self.create_subscription(
+                msg_type, topic,
+                lambda msg, t=topic: self.latest.update({t: (msg.data, time.time())}), 10)
+
+        # Face on the LCD (through face_node)
+        self.face_state_pub = self.create_publisher(String, FACE_STATE_TOPIC, 10)
+        self.face_expression_pub = self.create_publisher(String, FACE_EXPRESSION_TOPIC, 10)
+        self.face_for = None        # FSM state the face was last set for
 
         # Setting up VADs
         self.stop = 0               # which stop we are at
@@ -148,10 +173,20 @@ class HealthBot(Node):
         self.frames = 0
         self.create_timer(0.1, self.loop)
 
-    def ppg_cb(self, msg: Float32):
-        """Store the latest heart rate published by ppg_node."""
-        self.ppg_hr = float(msg.data)
-        self.ppg_time = time.time()
+    def fresh(self, topic: str, default):
+        """Return the latest value on a topic, or default if none arrived in the last MAX_AGE s."""
+        value, when = self.latest.get(topic, (default, 0.0))
+        value = value if time.time() - when <= MAX_AGE else default
+        self.get_logger().info(f'{topic}: {value}')
+        return value
+
+    def show_face(self):
+        """Set the face on the LCD to the one for the current state (see FACES)."""
+        face_state, expression = FACES.get(self.state, ('idle', None))
+        self.face_state_pub.publish(String(data=face_state))
+        if expression:
+            self.face_expression_pub.publish(String(data=expression))
+        self.face_for = self.state
 
     def listen(self) -> str:
         """Return the next sentence heard by the ESP32 mic, or '' if none (never waits)."""
@@ -211,23 +246,29 @@ class HealthBot(Node):
         return True
 
     def get_heartrate_from_mmwave(self) -> float:
-        """Connect to ESP32 to get data from mmwave."""
+        """Latest heart rate from mmwave_node, or 0 if none in the last MAX_AGE s."""
+        return self.fresh(MMWAVE_HR_TOPIC, 0)
 
+    def get_presence_from_mmwave(self) -> bool:
+        """Whether mmwave_node sees someone, False if no reading in the last MAX_AGE s."""
+        return self.fresh(MMWAVE_PRESENCE_TOPIC, False)
 
     def get_heartrate_from_rppg(self) -> float:
-        """Connect to arducam to get data from rppg."""
+        """Latest heart rate from rppg_node (camera), or 0 if none in the last MAX_AGE s."""
+        return self.fresh(RPPG_HR_TOPIC, 0)
 
     def get_heartrate_from_ppg(self) -> float:
-        """Latest heart rate from ppg_node, or 0 if none in the last PPG_MAX_AGE s."""
-        if time.time() - self.ppg_time > PPG_MAX_AGE:
-            return 0
-        return self.ppg_hr
+        """Latest heart rate from ppg_node, or 0 if none in the last MAX_AGE s."""
+        return self.fresh(PPG_HR_TOPIC, 0)
 
     def get_mood_from_user(self) -> str:
         """Ask the user for their mood on the touchscreen pad."""
+        return ''  # TODO: no touchscreen input yet
 
     def get_mood_from_camera(self) -> str:
-        """Connect to the arducam to guess the user's mood."""
+        """Latest mood from emotion_node, or '' if none recently or the user is away."""
+        mood = self.fresh(MOOD_TOPIC, '')
+        return '' if mood == 'away' else mood
 
     def ekf(self) -> float:
         """EKF fuse data from mmWave and rppg."""
@@ -251,7 +292,8 @@ class HealthBot(Node):
 
         if self.state == 'Idle':
             # begin
-            if (self.get_heartrate_from_mmwave() != 0 or
+            if (self.get_presence_from_mmwave() or
+                    self.get_heartrate_from_mmwave() != 0 or
                     self.get_heartrate_from_ppg() != 0 or
                     self.get_heartrate_from_rppg() != 0 or
                     self.get_mood_from_camera() != '' or
@@ -296,6 +338,9 @@ class HealthBot(Node):
         elif self.state == 'Done':
             self.finish()
             return
+
+        if self.state != self.face_for:
+            self.show_face()
 
     def finish(self):
         """

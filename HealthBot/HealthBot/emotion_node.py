@@ -113,8 +113,7 @@ class Emotion(Node):
             self.mood_pub.publish(String(data=self.mood))
 
     def set_mood(self, new: str, now: float):
-        """Switch to a new mood and log the change."""
-        self.get_logger().info(f'mood: {self.mood or "-"} -> {new}')
+        """Switch to a new mood."""
         self.mood, self.mood_since = new, now
 
 

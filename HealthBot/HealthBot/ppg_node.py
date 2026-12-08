@@ -3,7 +3,7 @@ import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Bool, Float32, UInt8
 
-from HealthBot.ppg_receiver import Ppg, FINGER, STATUS   # your file, unchanged
+from HealthBot.ppg_receiver import Ppg, FINGER   # your file, unchanged
 
 
 class PpgNode(Node):
@@ -23,7 +23,6 @@ class PpgNode(Node):
         self.finger_pub = self.create_publisher(Bool, "ppg/finger", 10)
 
         self.last_seq = None
-        self.last_status = None
         self.create_timer(0.05, self.poll)            # ESP32 sends every 250 ms
         self.create_timer(1.0, self.watchdog)
         self.get_logger().info(f"listening for PPG packets on UDP {port}")
@@ -36,9 +35,6 @@ class PpgNode(Node):
 
         finger = r["status"] == FINGER
         self.finger_pub.publish(Bool(data=finger))
-        if r["status"] != self.last_status:
-            self.get_logger().info(f"sensor: {STATUS.get(r['status'], r['status'])}")
-            self.last_status = r["status"]
 
         min_conf = self.get_parameter("min_confidence").value
         if finger and r["confidence"] >= min_conf and r["heart_rate"] > 0:

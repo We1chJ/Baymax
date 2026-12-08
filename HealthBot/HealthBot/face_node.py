@@ -67,7 +67,6 @@ class Face(Node):
     def send(self, text: str):
         """Send one command to the face (UDP, so nothing happens if the face isn't running)."""
         self.sock.sendto(text.encode(), self.addr)
-        self.get_logger().info(f'face: {text}')
 
     def destroy_node(self):
         """Close the socket with the node."""
