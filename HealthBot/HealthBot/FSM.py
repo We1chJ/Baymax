@@ -82,7 +82,6 @@ MMWAVE_PRESENCE_TOPIC = '/mmwave/presence'    # mmwave_node (std_msgs/Bool)
 MMWAVE_DISTANCE_TOPIC = '/mmwave/distance'    # mmwave_node (std_msgs/Float32, cm)
 FUSED_HR_TOPIC = '/fsm/fused_heart_rate'      # from this node (std_msgs/Float32, BPM), see fuse_heart_rate()
 MOOD_TOPIC = '/emotion/mood'                  # emotion_node (std_msgs/String)
-FACE_STATE_TOPIC = '/face/state'              # to face_node (std_msgs/String)
 FACE_EXPRESSION_TOPIC = '/face/expression'    # to face_node (std_msgs/String)
 FSM_STATE_TOPIC = '/fsm/state'                # from this node (std_msgs/String), on every state change
 
@@ -103,13 +102,14 @@ KF_Q = 1.0                   # processing noise per second, BPM^2 per second the
 KF_GATE = 3.0                # reject a reading more than this many sigma from the estimate
 KF_RESET_SEC = 10.0          # no reading accepted for this long -> start over from the next one
 
-# FSM state -> (face state, expression or None) shown on the LCD; expressions only show in idle and swirl
+# FSM state -> facial expression shown on the LCD, one of: neutral, attentive, surprised, excited,
+# happy, laughing, angry, sad, scared, suspicious, confused, curious, proud, shy, unimpressed, sleepy
 FACES = {
-    'Idle': ('sleep', None),          # small bouncing dot: clearly dormant
-    'Active': ('idle', 'curious'),    # dot grows back into the ball, head tilted, listening
-    'Ask_Mood': ('notify', None),     # big eyes + blue badge: "I have a question"
-    'Talking': ('swirl', 'happy'),    # colour rings flourish, then a happy face
-    'Diagnosis': ('orbit', None),     # rings orbit a tumbling triangle (scanning), then settles
+    'Idle': 'sleepy',          # half-closed, drowsy eyes: waiting for someone
+    'Active': 'attentive',     # eyes open, looking at you: listening
+    'Ask_Mood': 'curious',     # head tilted: asking how you feel
+    'Talking': 'happy',        # smiling eyes: chatting
+    'Diagnosis': 'suspicious', # one eye narrowed: examining you
 }
 
 # --- Voice Parameters ---
@@ -324,7 +324,6 @@ class HealthBot(Node):
                 lambda msg, t=topic: self.latest.update({t: (msg.data, time.time())}), 10)
 
         # Face on the LCD (through face_node)
-        self.face_state_pub = self.create_publisher(String, FACE_STATE_TOPIC, 10)
         self.face_expression_pub = self.create_publisher(String, FACE_EXPRESSION_TOPIC, 10)
         self.face_for = None        # FSM state the face was last set for
         self.prev_state = None      # state at the end of the last loop() step: tells a state was just entered
@@ -368,10 +367,8 @@ class HealthBot(Node):
 
     def show_face(self):
         """Set the face on the LCD to the one for the current state (see FACES)."""
-        face_state, expression = FACES.get(self.state, ('idle', None))
-        self.face_state_pub.publish(String(data=face_state))
-        if expression:
-            self.face_expression_pub.publish(String(data=expression))
+        # face_node puts the face in its plain 'idle' pose so the expression shows
+        self.face_expression_pub.publish(String(data=FACES.get(self.state, 'neutral')))
         self.face_for = self.state
 
     def listen(self) -> str:
@@ -500,7 +497,7 @@ class HealthBot(Node):
                 self.get_logger().warn(f'OpenAI failed, using keyword commands: {e}')
                 self.llm_out.put((text, None, ''))
                 continue
-            print(f'LLM ({time.monotonic() - start:.1f} s): {next_state} | {reply}')
+            # print(f'LLM ({time.monotonic() - start:.1f} s): {next_state} | {reply}')
             if reply:
                 history.append({'role': 'assistant', 'content': reply})
             self.llm_out.put((text, next_state, reply))
