@@ -23,7 +23,9 @@ STATE_TOPIC = '/face/state'
 EXPRESSION_TOPIC = '/face/expression'
 
 # --- Names the face knows (from baymax/face.py STATES and EXPRESSIONS; keep in step) ---
-STATES = ['idle', 'thinking', 'wink', 'wide', 'notify', 'exclaim', 'sleep', 'egg', 'hexagon']
+STATES = ['idle', 'thinking', 'wink', 'wide', 'alert', 'notify', 'exclaim', 'sleep', 'egg', 'hexagon',
+          'play', 'orbit', 'burst', 'comet', 'swirl']
+EXPRESSION_STATES = ('idle', 'swirl')  # the face states that show the chosen expression
 EXPRESSIONS = ['neutral', 'attentive', 'surprised', 'excited', 'happy', 'laughing', 'angry',
                'sad', 'scared', 'suspicious', 'confused', 'curious', 'proud', 'shy',
                'unimpressed', 'sleepy', 'none']
@@ -53,13 +55,13 @@ class Face(Node):
         self.state = state
 
     def on_expression(self, msg: String):
-        """Show an expression, switching to idle first since expressions only show there."""
+        """Show an expression, switching to idle first unless the state already shows expressions."""
         expression = msg.data.strip().lower()
         if expression not in EXPRESSIONS:
             self.get_logger().warn(f'unknown expression {expression!r}, '
                                    f'expected one of {EXPRESSIONS}')
             return
-        if self.state != 'idle':
+        if self.state not in EXPRESSION_STATES:
             self.send('state idle')
             self.state = 'idle'
         self.send(f'expression {expression}')

@@ -623,9 +623,9 @@ def blend_expression(a, b, t):
 # Animated states  (from states.py)
 # Animated states. Port of the drawable subset of bloub's src/bot/states.ts.
 #
-# Included: idle, thinking, wink, wide, notify, exclaim, sleep, egg, hexagon.
-# Not ported yet: alert, play, orbit, burst, comet (they need bloub's rings and
-# particles from decor.ts).
+# All of bloub's states: idle, thinking, wink, wide, alert, notify, exclaim,
+# sleep, egg, hexagon, play, orbit, burst, comet, plus swirl (a short ring
+# flourish that keeps the chosen shape and face; not in SEQUENCE).
 # ============================================================================
 
 # decor.ts constants
@@ -640,6 +640,107 @@ NOTIF_POP = 1.14
 NOTIF_MARGIN = 0.054
 
 
+def wheel(hue, s=0.55, l=0.62):
+    """HSL hue (degrees) -> (r, g, b), bloub's pastel colour wheel."""
+    h = hue % 360
+    c = (1 - abs(2 * l - 1)) * s
+    x = c * (1 - abs((h / 60) % 2 - 1))
+    m = l - c / 2
+    rgb = [(c, x, 0), (x, c, 0), (0, c, x), (0, x, c), (x, 0, c), (c, 0, x)][min(5, int(h // 60))]
+    return tuple(round((v + m) * 255) for v in rgb)
+
+
+def arc_render(seed, t, scale, opacity=1.0):
+    """A ribbon: part of a tilted 3D ellipse, spinning. Points with z < 0 are
+    behind the body ('back'), the rest in front. Coloured along a gradient."""
+    spin = seed["phase"] + t * seed["speed"] * TAU
+    cu, su = math.cos(seed["tilt"]), math.sin(seed["tilt"])
+    a, k = seed["a"], seed["k"]
+    kz = math.sqrt(max(0.0, 1 - k * k))
+    n, span = 64, seed["sweep"] * TAU
+    front, back, prev = [], [], None
+    for i in range(n + 1):
+        th = spin + i / n * span
+        ct, st = math.cos(th), math.sin(th)
+        x = a * (ct * cu - st * su * k) + seed["cx"]
+        y = a * (ct * su + st * cu * k) + seed["cy"]
+        behind = a * st * kz < 0
+        side = back if behind else front
+        if behind != prev:
+            side.append([])
+        side[-1].append((x * scale, y * scale))
+        prev = behind
+    gx, gy = cu * a * scale, su * a * scale
+    cx, cy = seed["cx"] * scale, seed["cy"] * scale
+    hue, hue_span = seed["hue"], seed["hue_span"]
+    return {
+        "front": front,
+        "back": back,
+        "width": seed["width"] * scale,
+        "opacity": opacity,
+        "grad": ((cx - gx, cy - gy), (cx + gx, cy + gy)),
+        "stops": [wheel(hue), wheel(hue + hue_span * 0.5), wheel(hue + hue_span)],
+    }
+
+
+def _arc_seed(a, k, tilt, speed, phase, sweep, hue, hue_span, width, cx=0.0, cy=0.0):
+    return dict(a=a, k=k, tilt=tilt, speed=speed, phase=phase, sweep=sweep, hue=hue,
+                hue_span=hue_span, width=width, cx=cx, cy=cy)
+
+
+def _rings():
+    r = create_rng(0xA11CE)  # call order matters: same numbers as bloub
+    return [_arc_seed(a=1.3 + r() * 0.1, k=0.05 + r() * 0.4, tilt=i / 6 * math.pi + r() * 0.5,
+                      speed=3 + r() * 0.7, phase=r() * TAU, sweep=0.6 + r() * 0.25,
+                      hue=i * 60 + r() * 30, hue_span=60 + r() * 60, width=0.05 + r() * 0.012, cy=0.1)
+            for i in range(6)]
+
+
+RINGS = _rings()
+
+SWOOSH = [_arc_seed(a=0.78 + i * 0.2, k=0.05 + i * 0.02, tilt=-0.62 + i * 0.05, speed=0.3, phase=0.06 * i,
+                    sweep=0.4, hue=95 + i * 62, hue_span=100, width=0.05, cy=-0.12)
+          for i in range(4)]
+
+
+def _comet_ribbons():
+    r = create_rng(0xC0E7)
+    out = []
+    for i in range(4):
+        d = i - 1.5
+        out.append(_arc_seed(a=0.85 * (1 + d * 0.03), k=(0.15 / 0.85) * (1 + d * 0.16),
+                             tilt=math.radians(34) + d * 0.035, speed=210 / 360,
+                             phase=-i * 0.045 + r() * 0.012, sweep=0.34, hue=i * 85 + r() * 20,
+                             hue_span=80, width=0.095))
+    return out
+
+
+COMET_RIBBONS = _comet_ribbons()
+COMET_DOT = 0.129
+
+
+def _particle_seeds():
+    r = create_rng(0xBEEF)
+    return [{"birth": i * 0.2, "angle": r() * TAU, "rho": 0.58 + r() * 0.18} for i in range(5)]
+
+
+PARTICLES = _particle_seeds()
+
+
+def particles(t):
+    """Burst debris: five specks spiral into the shrunken body (ball radii)."""
+    out = []
+    for p in PARTICLES:
+        u = t - p["birth"]
+        if u < 0 or u > 0.62:
+            continue
+        rho = p["rho"] * 0.75 ** (u * 10)
+        a = p["angle"] + math.radians(u * 100)
+        out.append({"x": math.cos(a) * rho, "y": math.sin(a) * rho, "r": 0.04 + 0.028 * clamp(u / 0.55),
+                    "opacity": clamp(u / 0.06) * clamp((0.62 - u) / 0.08)})
+    return out
+
+
 @dataclass
 class Pose:
     sil: Silhouette = field(default_factory=lambda: circle(1))
@@ -650,8 +751,10 @@ class Pose:
     eyes: list = field(default_factory=lambda: pair(EYE_W, EYE_H))
     eye_alpha: float = 1.0
     body_alpha: float = 1.0
-    dots: list = field(default_factory=list)  # {'x', 'y', 'r', 'opacity'} in ball radii
+    dots: list = field(default_factory=list)  # {'x', 'y', 'r', 'opacity'[, 'poly', 'rot']} in ball radii
     notif: dict = None  # {'x', 'y', 'r', 'notch'}
+    arcs: list = field(default_factory=list)  # {'seed', 't', 'opacity'}: coloured 3D ribbons
+    dots_behind: bool = False  # True: dots pass behind the body (burst particles)
 
 
 @dataclass
@@ -699,6 +802,76 @@ def _notify(t):
 # The upright "!" bar: convex hull of two circles (tapered).
 _BAR_CY = -0.1875
 _BAR_UPRIGHT = profile_from_polygon(hull_of_circles(0, -0.505, 0.132, 0, 0.13, 0.075), 0, _BAR_CY)
+# The leaning "!" of alert: a plain capsule, and its dot is a teardrop.
+_BAR_ITALIC = profile_from_polygon(hull_of_circles(0, -0.2535, 0.1345, 0, 0.2535, 0.1345), 0, 0)
+_TEAR = hull_of_circles(0, 0, 0.118, 0, 0.172, 0.012)
+_TRI_ORBIT = 0.213  # the triangle tumbles: its centre circles the origin
+
+
+def _spinning_triangle(rot):
+    return silhouette("triangle", rot=rot, cx=-_TRI_ORBIT * math.sin(rot), cy=_TRI_ORBIT * math.cos(rot))
+
+
+def _alert(t):
+    travel = ease_in_out_cubic(clamp(t / 1.5)) * 0.82 - 0.087  # slides right
+    back = clamp((t - 1.6) / 0.4) if t > 1.6 else 0.0
+    x = travel * (1 - back) + 0.1 * back
+    buzz = math.sin(t * 2.5 * TAU) * 0.005  # bar and dot buzz in opposite phase
+    tilt = math.radians(17.7)
+    return Pose(
+        sil=Silhouette(list(_BAR_ITALIC), rot=tilt, cx=x, cy=-0.325 - buzz),
+        eye_alpha=0.0,
+        dots=[{"x": x - math.sin(tilt) * 0.58, "y": -0.325 + math.cos(tilt) * 0.58 + buzz * 2.8,
+               "r": 0.118, "poly": _TEAR, "rot": tilt, "opacity": 1.0}],
+    )
+
+
+def _play(t):
+    fade = clamp(t / 0.35) * clamp((2.2 - t) / 0.5)
+    return Pose(
+        sil=_spinning_triangle(0.0), gaze=_gaze(12, -8, -6), split=15, eyes=pair(0.18, 0.34),
+        # the swoosh sweeps right to left across the triangle
+        arcs=[{"seed": {**s, "cx": 0.45 - t * 0.42}, "t": t, "opacity": fade} for s in SWOOSH],
+    )
+
+
+def _orbit(t):
+    ramp = ease_in_out_cubic(clamp(t / 0.35))
+    rot = -TAU * 1.25 * t * ramp
+    back = ease_in_out_cubic(clamp((t - 1.6) / 0.9))  # triangle relaxes into the ball
+    tri = _spinning_triangle(rot)
+    fade = clamp(t / 0.8) * clamp((3.6 - t) / 0.9)
+    return Pose(
+        sil=Silhouette([r + (1 - r) * back for r in tri.radii], rot=rot, cx=tri.cx * (1 - back),
+                       cy=tri.cy * (1 - back)),
+        gaze=_gaze(REST_GAZE["yaw"] + math.sin(t * 6.5) * 65 * (1 - back), -4 + back * 32, -13),
+        eyes=pair(0.18, 0.34 + back * 0.07),
+        arcs=[{"seed": s, "t": t, "opacity": fade * clamp((t - i * 0.13) / 0.3)} for i, s in enumerate(RINGS)],
+    )
+
+
+def _swirl(t):
+    return Pose(arcs=[{"seed": s, "t": t, "opacity": clamp((t - i * 0.06) / 0.14) * clamp((1.22 - t) / 0.34)}
+                      for i, s in enumerate(RINGS[:3])])
+
+
+def _burst(t):
+    collapse = 1 - 0.834 * ease_out_quint(clamp(t / 0.7))
+    regrow = ease_out_quint(clamp((t - 1.7) / 0.7))
+    return Pose(sil=circle(collapse + (1 - collapse) * regrow), eye_alpha=clamp((t - 1.85) / 0.4),
+                dots=particles(t), dots_behind=True)
+
+
+def _comet(t):
+    collapse = 1 - (1 - COMET_DOT) * ease_out_quint(clamp(t / 0.55))
+    regrow = ease_out_quint(clamp((t - 1.85) / 0.6))
+    fade = clamp((t - 0.15) / 0.25) * clamp((1.95 - t) / 0.3)
+    return Pose(
+        sil=circle(collapse + (1 - collapse) * regrow, cy=math.sin(clamp(t / 1.7) * math.pi) * 0.035),
+        eye_alpha=clamp((t - 2) / 0.35),
+        arcs=[{"seed": s, "t": t, "opacity": fade} for s in COMET_RIBBONS],
+    )
+
 
 STATES = [
     StateDef("idle", 2.4, 0.45, False, True, True, lambda t: Pose()),
@@ -712,6 +885,7 @@ STATES = [
     )),
     StateDef("wide", 1.8, 0.55, True, True, False, lambda t: Pose(
         gaze=_gaze(6.92, -21.96, 11.6), split=18.43, eyes=pair(0.356, 0.875))),
+    StateDef("alert", 2.4, 0.45, False, False, False, _alert),
     StateDef("notify", 2.2, 0.5, True, True, False, _notify),
     StateDef("exclaim", 2.0, 0.45, False, False, False, lambda t: Pose(
         sil=Silhouette(list(_BAR_UPRIGHT), cy=_BAR_CY),
@@ -725,10 +899,15 @@ STATES = [
         sil=silhouette("egg"), gaze=_gaze(19.97, 26.01, -17.1), split=11.07, eyes=pair(0.164, 0.385))),
     StateDef("hexagon", 1.6, 0.4, True, False, False, lambda t: Pose(
         sil=silhouette("hexagon"), gaze=_gaze(23.11, 24.42, -13.3), split=13.37, eyes=pair(0.177, 0.411))),
+    StateDef("play", 2.0, 0.5, True, False, False, _play),
+    StateDef("orbit", 3.4, 0.6, False, False, False, _orbit),
+    StateDef("burst", 2.6, 0.4, False, False, False, _burst),
+    StateDef("comet", 2.4, 0.45, False, False, False, _comet),
+    StateDef("swirl", 1.3, 0.3, True, True, True, _swirl),
 ]
 
 STATE_BY_ID = {s.id: s for s in STATES}
-SEQUENCE = [s.id for s in STATES]
+SEQUENCE = [s.id for s in STATES if s.id != "swirl"]  # swirl is a UI flourish, not in bloub's sequence
 
 
 # ============================================================================
@@ -747,9 +926,11 @@ class Frame:
     body: list  # 64 (x, y) points, viewBox units
     body_alpha: float
     eyes: list  # {'w', 'h', 'm': (a, b, c, d, e, f), 'alpha'}; eye = capsule(w, h) under SVG matrix m
-    dots: list  # {'x', 'y', 'r', 'opacity'}
+    dots: list  # {'x', 'y', 'r', 'opacity'[, 'poly': points]}
     notif: dict  # {'x', 'y', 'r'} or None
     notch: dict  # {'x', 'y', 'r'} or None
+    arcs: list = field(default_factory=list)  # arc_render() results, viewBox units
+    dots_behind: bool = False
 
 
 def _blend_pose(a, b, t):
@@ -766,6 +947,9 @@ def _blend_pose(a, b, t):
         dots=[{**d, "opacity": d["opacity"] * out} for d in a.dots]
         + [{**d, "opacity": d["opacity"] * t} for d in b.dots],
         notif=a.notif if t < 0.5 else b.notif,
+        arcs=[{**r, "opacity": r["opacity"] * out} for r in a.arcs]
+        + [{**r, "opacity": r["opacity"] * t} for r in b.arcs],
+        dots_behind=a.dots_behind if t < 0.5 else b.dots_behind,
     )
 
 
@@ -906,11 +1090,17 @@ class BotEngine:
                     "alpha": pose.eye_alpha * clamp(e["depth"] / 0.12),
                 })
 
-        dots = [
-            {"x": (p["x"] + offx) * R, "y": (p["y"] + offy) * R, "r": p["r"] * R, "opacity": p["opacity"]}
-            for p in pose.dots
-            if p["opacity"] > 0.01 and p["r"] > 0.0005
-        ]
+        dots = []
+        for p in pose.dots:
+            if p["opacity"] <= 0.01 or p["r"] <= 0.0005:
+                continue
+            x, y = (p["x"] + offx) * R, (p["y"] + offy) * R
+            dot = {"x": x, "y": y, "r": p["r"] * R, "opacity": p["opacity"]}
+            if "poly" in p:  # a shaped dot (alert's teardrop), rotated about its centre
+                c, s = math.cos(p.get("rot", 0.0)), math.sin(p.get("rot", 0.0))
+                dot["poly"] = [(x + (px * c - py * s) * R, y + (px * s + py * c) * R) for px, py in p["poly"]]
+            dots.append(dot)
+        arcs = [arc_render(a["seed"], a["t"], R, a["opacity"]) for a in pose.arcs if a["opacity"] > 0.01]
 
         notif = notch = None
         if pose.notif:
@@ -920,7 +1110,7 @@ class BotEngine:
             notif = {"x": nx, "y": ny, "r": n["r"] * R}
             notch = {"x": nx, "y": ny, "r": n["notch"] * R}
 
-        return Frame(body, pose.body_alpha, eyes, dots, notif, notch)
+        return Frame(body, pose.body_alpha, eyes, dots, notif, notch, arcs, pose.dots_behind)
 
 
 # ============================================================================
@@ -975,20 +1165,60 @@ class Renderer:
                 self._circle(hd, frame.notch["x"], frame.notch["y"], frame.notch["r"], 255)
             ink = ImageChops.subtract(ink, holes)
 
-        # dots (thinking, "!") are drawn in the body colour
+        # dots (thinking, "!", burst specks) are drawn in the body colour
+        dots = None
         if frame.dots:
             dots = Image.new("L", big, 0)
             dd = ImageDraw.Draw(dots)
             for p in frame.dots:
-                self._circle(dd, p["x"], p["y"], p["r"], round(255 * p["opacity"]))
-            ink = ImageChops.lighter(ink, dots)
+                if "poly" in p:
+                    dd.polygon([self._to_px(x, y) for x, y in p["poly"]], fill=round(255 * p["opacity"]))
+                else:
+                    self._circle(dd, p["x"], p["y"], p["r"], round(255 * p["opacity"]))
+            if not frame.dots_behind:
+                ink = ImageChops.lighter(ink, dots)
 
+        # back to front: paper, far half of the ribbons, specks, body, near half
         out = Image.new("RGB", self.size, _rgb(self.paper))
-        out.paste(_rgb(self.color), (0, 0, *self.size), ink.reduce(self.ss) if self.ss > 1 else ink)
+        self._arcs(out, frame.arcs, "back")
+        if dots is not None and frame.dots_behind:
+            out.paste(_rgb(self.color), (0, 0, *self.size), self._small(dots))
+        out.paste(_rgb(self.color), (0, 0, *self.size), self._small(ink))
+        self._arcs(out, frame.arcs, "front")
 
         if frame.notif:
             blue = Image.new("L", big, 0)
             n = frame.notif
             self._circle(ImageDraw.Draw(blue), n["x"], n["y"], n["r"], 255)
-            out.paste(_rgb(NOTIF_BLUE), (0, 0, *self.size), blue.reduce(self.ss) if self.ss > 1 else blue)
+            out.paste(_rgb(NOTIF_BLUE), (0, 0, *self.size), self._small(blue))
         return out
+
+    def _small(self, im):
+        return im.reduce(self.ss) if self.ss > 1 else im
+
+    def _arcs(self, out, arcs, side):
+        """Stroke one half (front or back) of every ribbon onto `out`, each
+        segment coloured from its gradient, with round joints."""
+        if not any(a[side] for a in arcs):
+            return
+        layer = Image.new("RGBA", (self.size[0] * self.ss, self.size[1] * self.ss), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(layer)
+        k = (min(self.size) / 2) / self.view * self.ss
+        for a in arcs:
+            alpha = round(255 * a["opacity"])
+            w = max(1.0, a["width"] * k)
+            (x1, y1), (x2, y2) = a["grad"]
+            gx, gy = x2 - x1, y2 - y1
+            g2 = gx * gx + gy * gy or 1.0
+            s0, s1, s2 = a["stops"]
+            for line in a[side]:
+                for i, (x, y) in enumerate(line):
+                    u = clamp(((x - x1) * gx + (y - y1) * gy) / g2)
+                    lo, hi, f = (s0, s1, u * 2) if u < 0.5 else (s1, s2, u * 2 - 1)
+                    fill = tuple(round(lerp(p, q, f)) for p, q in zip(lo, hi)) + (alpha,)
+                    px, py = self._to_px(x, y)
+                    if i:
+                        draw.line([self._to_px(*line[i - 1]), (px, py)], fill=fill, width=round(w))
+                    draw.ellipse((px - w / 2, py - w / 2, px + w / 2, py + w / 2), fill=fill)
+        layer = self._small(layer)
+        out.paste(layer, (0, 0), layer)

@@ -103,13 +103,13 @@ KF_Q = 1.0                   # processing noise per second, BPM^2 per second the
 KF_GATE = 3.0                # reject a reading more than this many sigma from the estimate
 KF_RESET_SEC = 10.0          # no reading accepted for this long -> start over from the next one
 
-# FSM state -> (face state, expression or None) shown on the LCD; expressions only show in idle
+# FSM state -> (face state, expression or None) shown on the LCD; expressions only show in idle and swirl
 FACES = {
-    'Idle': ('idle', 'neutral'),
-    'Active': ('idle', 'attentive'),
-    'Ask_Mood': ('notify', None),
-    'Talking': ('idle', 'happy'),
-    'Diagnosis': ('thinking', None),
+    'Idle': ('sleep', None),          # small bouncing dot: clearly dormant
+    'Active': ('idle', 'curious'),    # dot grows back into the ball, head tilted, listening
+    'Ask_Mood': ('notify', None),     # big eyes + blue badge: "I have a question"
+    'Talking': ('swirl', 'happy'),    # colour rings flourish, then a happy face
+    'Diagnosis': ('orbit', None),     # rings orbit a tumbling triangle (scanning), then settles
 }
 
 # --- Voice Parameters ---
