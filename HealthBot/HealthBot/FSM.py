@@ -10,6 +10,10 @@ was seen for AWAY_SEC
 Active — Listening/Seeing/Waiting
 
 Begin by saying “hello i am navi…”
+Once awake, everything heard goes to the OpenAI LLM (no wake word needed), which
+writes the reply and picks the next state from a fixed list (see llm_loop); this
+code checks the pick and does the state's work. Without a key or internet, falls
+back to the keyword COMMANDS
 
 Ask_mood — on [Nav/Baymax, log my mood] or
 
@@ -32,9 +36,12 @@ Always consult a doctor if you have health concerns.”
 Navi/Baymax will tell the user about their heart rate.
 """
 import csv
+import json
 import math
 import os
 import time
+import urllib.error
+import urllib.request
 
 # Image
 import cv2
@@ -121,8 +128,8 @@ WAKE_WORDS = ['baymax', 'bay max', 'navi', 'navy', 'babymax',  # Whisper often w
               # how Moonshine hears "Baymax" (tested on the Pi)
               'bmax', 'b max', 'vmax', 'v max', 'bamax', 'bmx', 'the max', 'the next', 'in x']
 
-# TODO: look into an intelligent way to create commands
-# This could be finding word similarity/intention similarity
+# Keyword commands: "Baymax, shut down" always (instant, offline); the rest only when
+# there's no OpenAI key or OpenAI fails (otherwise the LLM picks the state)
 COMMANDS = {
     'log my mood': 'Ask_Mood',
     'check my vitals': 'Diagnosis',
@@ -133,10 +140,93 @@ COMMANDS = {
     'terminate': 'Idle'
 }
 
+# --- LLM (OpenAI Responses API): writes replies and picks the next state (see llm_loop) ---
+ENV_PATH = os.path.expanduser('~/Baymax/.env')  # OPENAI_API_KEY=... (gitignored), if not in the environment
+LLM_URL = 'https://api.openai.com/v1/responses'
+LLM_MODEL = 'gpt-6-luna'     # OpenAI's efficient model for focused tasks (docs, Dec 2026)
+LLM_TIMEOUT_SEC = 10.0       # give up (and use keyword commands) after this long
+LLM_HISTORY = 20             # last messages of the conversation sent with each request
+CHAT_STATES = ('Active', 'Talking')                              # states where speech goes to the LLM
+LLM_STATES = ['Active', 'Talking', 'Ask_Mood', 'Diagnosis', 'Idle']  # states the LLM may pick
+LLM_SCHEMA = {               # the LLM must answer in exactly this shape
+    'type': 'object',
+    'properties': {
+        'next_state': {'type': 'string', 'enum': LLM_STATES},
+        'reply': {'type': 'string'},
+    },
+    'required': ['next_state', 'reply'],
+    'additionalProperties': False,
+}
+LLM_INSTRUCTIONS = """You are Baymax, a friendly health companion robot made as a college student project.
+Your reply is spoken aloud, so use one or two short, plain sentences: no lists, markdown or emoji.
+What you hear comes from speech-to-text and may contain mistakes: answer what the person most likely meant.
+Some of it may be background chatter not meant for you: then reply with an empty string and keep the current state.
+
+Pick next_state:
+- Diagnosis: they want their vitals or heart rate checked. Reply with a short acknowledgement only;
+  the robot then says a disclaimer and the sensor reading itself.
+- Ask_Mood: they want to log their mood. Reply with a short acknowledgement only; the robot asks itself.
+- Talking: they want to chat or have a longer conversation, or you are in one.
+- Idle: they say goodbye or ask you to stop, sleep or shut down.
+- Active: anything else.
+
+Never diagnose or give medical advice beyond general wellbeing tips; suggest seeing a doctor for
+health concerns. Only mention health numbers given below, never estimate or invent them.
+
+Current state: {state}
+Latest heart rate (fused from the sensors): {heart_rate}
+Mood seen by the camera: {mood}"""
+
 # --- Avoid these words ---
 AVOID_WORDS = ['Thank You.', 'Thanks for watching!', 'Thank you.', 'Cough',
                '.', 'You']
 MOODS = []
+
+
+def load_openai_key() -> str:
+    """OPENAI_API_KEY from the environment, else from ENV_PATH; '' if neither has it."""
+    key = os.environ.get('OPENAI_API_KEY', '')
+    if not key and os.path.exists(ENV_PATH):
+        with open(ENV_PATH) as f:
+            for line in f:
+                name, _, value = line.strip().partition('=')
+                if name.strip() == 'OPENAI_API_KEY':
+                    key = value.strip().strip('"\'')
+    return key
+
+
+def ask_openai(key: str, instructions: str, messages: list) -> dict:
+    """
+    One request to the OpenAI Responses API; return its answer as {'next_state', 'reply'}.
+
+    messages are {'role': 'user' or 'assistant', 'content': text}, oldest first. Raises on
+    network errors, timeouts, HTTP errors or a refusal, so the caller can fall back.
+    """
+    body = {
+        'model': LLM_MODEL,
+        'instructions': instructions,
+        'input': messages,
+        'reasoning': {'effort': 'none'},   # no thinking time: fastest reply
+        'max_output_tokens': 300,
+        'store': False,                    # don't keep the conversation on OpenAI's side
+        'text': {'format': {'type': 'json_schema', 'name': 'baymax_turn',
+                            'strict': True, 'schema': LLM_SCHEMA}},
+    }
+    request = urllib.request.Request(
+        LLM_URL, data=json.dumps(body).encode(),
+        headers={'Authorization': f'Bearer {key}', 'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(request, timeout=LLM_TIMEOUT_SEC) as response:
+            data = json.load(response)
+    except urllib.error.HTTPError as e:  # bad key, no credit, bad request: OpenAI says why
+        raise RuntimeError(f'HTTP {e.code}: {e.read()[:300].decode(errors="replace")}') from e
+    for item in data.get('output', []):
+        for part in item.get('content') or []:
+            if part.get('type') == 'output_text':
+                return json.loads(part['text'])
+            if part.get('type') == 'refusal':
+                raise RuntimeError(f'refused: {part.get("refusal")}')
+    raise RuntimeError(f'no answer (status {data.get("status")})')
 
 
 class LineCollector(TranscriptEventListener):
@@ -200,6 +290,16 @@ class HealthBot(Node):
             threading.Thread(target=self.speak_loop, daemon=True).start()
         threading.Thread(target=self.listen_loop, daemon=True).start()
 
+        # OpenAI LLM: llm_loop answers what was heard, so loop() never waits on the network
+        self.llm_key = load_openai_key()
+        self.llm_in = queue.Queue()   # ('heard' | 'said' | 'reset', text, context) for llm_loop, in order
+        self.llm_out = queue.Queue()  # (sentence, next state or None if OpenAI failed, reply) for loop()
+        if self.llm_key:
+            threading.Thread(target=self.llm_loop, daemon=True).start()
+        else:
+            self.get_logger().warn(f'no OPENAI_API_KEY (environment or {ENV_PATH}): '
+                                   'using keyword commands only')
+
         # Sensor topics: each callback stores the latest value and when it arrived
         self.latest = {}  # topic -> (value, time.time() it arrived)
         for topic, msg_type in [(PPG_HR_TOPIC, Float32), (RPPG_HR_TOPIC, Float32),
@@ -221,6 +321,7 @@ class HealthBot(Node):
         self.kf_t = 0.0             # time of the last predict
         self.kf_last_accept = 0.0   # time a reading was last accepted
         self.kf_used = {}           # topic -> arrival time of the last reading already used
+        self.fused_bpm = 0.0        # latest fused heart rate, 0 = none (for Diagnosis and the LLM)
         self.fused_pub = self.create_publisher(Float32, FUSED_HR_TOPIC, 10)
         self.create_timer(1.0, self.publish_fused)
 
@@ -321,12 +422,71 @@ class HealthBot(Node):
                     return state
         return ''
 
-    def speak(self, words: str = ''):
-        """Say words on the ESP32 speaker (see speak_loop); returns right away."""
+    def speak(self, words: str = '', record: bool = True):
+        """Say words on the ESP32 speaker (see speak_loop); returns right away.
+
+        record: add them to the LLM's conversation (False for the LLM's own replies,
+        which llm_loop has already added).
+        """
         words = ' '.join(words.split())  # drop the newlines/indents of multi-line strings
         print(f'Saying: {words}')
         if self.voice and words:
             self.to_say.put(words)
+        if record and words:
+            self.tell_llm('said', words)
+
+    def tell_llm(self, kind: str, text: str = '', context: dict = None):
+        """Queue something for llm_loop: 'heard' (answer it), 'said' (by the robot) or 'reset'."""
+        if self.llm_key:
+            self.llm_in.put((kind, text, context))
+
+    def llm_context(self) -> dict:
+        """What the LLM is told about now: the state, the fused heart rate and the camera's mood."""
+        mood = self.fresh(MOOD_TOPIC, '', log=False)
+        return {'state': self.state,
+                'heart_rate': f'{self.fused_bpm:.0f} BPM' if self.fused_bpm else 'no reading',
+                'mood': mood if mood not in ('', 'away') else 'unknown'}
+
+    def hear(self, words: str):
+        """Act on a sentence heard while awake: the LLM answers it, unless it's "Baymax, shut down"."""
+        if self.command(words) == 'Idle':
+            self.state = 'Idle'                                # instant, and works offline
+        elif self.llm_key:
+            self.tell_llm('heard', words, self.llm_context())  # answer comes back in llm_out
+        else:
+            self.state = self.command(words) or self.state     # no key: keyword commands
+
+    def llm_loop(self):
+        """
+        Background thread: answer each heard sentence with OpenAI, one at a time, in order.
+
+        Keeps the conversation (what was heard and said) so the LLM has context; 'reset'
+        starts a new one. Puts (sentence, next_state, reply) in llm_out for loop(), with
+        next_state None if OpenAI failed (no internet, bad key, timeout...).
+        """
+        history = []
+        while True:
+            kind, text, context = self.llm_in.get()
+            if kind == 'reset':
+                history.clear()
+                continue
+            if kind == 'said':
+                history.append({'role': 'assistant', 'content': text})
+                continue
+            history.append({'role': 'user', 'content': text})
+            start = time.monotonic()
+            try:
+                answer = ask_openai(self.llm_key, LLM_INSTRUCTIONS.format(**context),
+                                    history[-LLM_HISTORY:])
+                next_state, reply = answer['next_state'], answer['reply'].strip()
+            except Exception as e:  # network, timeout, HTTP, refusal, bad JSON: fall back
+                self.get_logger().warn(f'OpenAI failed, using keyword commands: {e}')
+                self.llm_out.put((text, None, ''))
+                continue
+            print(f'LLM ({time.monotonic() - start:.1f} s): {next_state} | {reply}')
+            if reply:
+                history.append({'role': 'assistant', 'content': reply})
+            self.llm_out.put((text, next_state, reply))
 
     def speak_loop(self):
         """Background thread: Piper text -> 16 kHz audio -> SPEAKER_TOPIC, one sentence at a time."""
@@ -438,6 +598,7 @@ class HealthBot(Node):
     def publish_fused(self):
         """Publish the fused heart rate on FUSED_HR_TOPIC, if any sensor gave a usable one."""
         bpm = self.fuse_heart_rate()
+        self.fused_bpm = bpm
         if bpm:
             self.fused_pub.publish(Float32(data=float(bpm)))
 
@@ -447,10 +608,10 @@ class HealthBot(Node):
 
         States:
             Idle: Wakes up on the wake word, or when someone arrives (mmWave presence or a face)
-            Active: It begins sensing and logging data
+            Active: Everything heard goes to the LLM, which replies and picks the next state
             Ask_Mood: Ask the user for their mood
-            Talking: Talk to the user
-            Diagnosis: Diagnose the user
+            Talking: Conversation with the LLM (same as Active, happier face)
+            Diagnosis: Disclaimer, then the fused heart rate
         """
         # Someone "arrives" when seen after nobody for AWAY_SEC. Tracked in every state, so after
         # "Baymax, shut down" Idle doesn't wake again until they leave and come back
@@ -460,25 +621,39 @@ class HealthBot(Node):
             self.last_seen = time.time()
 
         if self.state == 'Idle':
-            # "Baymax, check my vitals" wakes straight into that state; "Baymax" alone into Active
+            # The wake word or someone arriving wakes it, into a new conversation;
+            # "Baymax, check my vitals" also goes to the LLM, which can go straight to Diagnosis
             words = self.listen()
-            if self.has_wake_word(words):
-                self.state = self.command(words) or 'Active'
-            elif arrived:
-                self.state = 'Active'  # someone came in front of the radar or camera
+            if self.has_wake_word(words) or arrived:
+                self.state = 'Active'
+                self.tell_llm('reset')
+                if words:
+                    self.hear(words)
 
-        if self.state == 'Active':
+        # The LLM's answers (see llm_loop): say the reply, then go to the state it picked.
+        # Code has the last word: only LLM_STATES, and only while still in a chat state
+        while not self.llm_out.empty():
+            words, next_state, reply = self.llm_out.get()
+            if self.state not in CHAT_STATES:
+                continue                                   # e.g. shut down while it was thinking
+            if next_state is None:                         # OpenAI failed: keyword commands
+                next_state = self.command(words) or self.state
+            if reply:
+                self.speak(reply, record=False)
+            if next_state in LLM_STATES:
+                self.state = next_state
+
+        if self.state == 'Active' and self.is_startup:
             # On first startup, ask for the mood
-            if self.is_startup:
-                self.speak(words='Hello I am Baymax')
-                self.is_startup = False
-                self.state = 'Ask_Mood'
+            self.speak(words='Hello I am Baymax')
+            self.is_startup = False
+            self.state = 'Ask_Mood'
 
-            # Gather data
+        if self.state in CHAT_STATES:
+            # Awake: every sentence goes to the LLM, no wake word needed
             words = self.listen()
-
-            # Be Ready to change states ("Baymax, check my vitals", ...)
-            self.state = self.command(words) or self.state
+            if words:
+                self.hear(words)
 
             # TODO: Implement timeout to turn back to idle
 
@@ -486,21 +661,16 @@ class HealthBot(Node):
             self.speak(words='Hello, could I ask you what your mood currently is?')
             self.get_mood_from_camera()
             self.get_mood_from_user()
-            self.state = 'Active'
-        elif self.state == 'Talking':
-            # Sentences are printed as they're heard; "Baymax, shutdown" ends the talk
-            if self.command(self.listen()) == 'Idle':
-                self.state = 'Idle'
+            self.state = 'Active'   # the answer is heard in Active and goes to the LLM
         elif self.state == 'Diagnosis':
             self.speak(words="""This is a college student project.
                                 Biometric data and insights are inaccurate.
                                 Consult a doctor if you have health concern""")
-
-            # TODO: implement these functions and use them to give user data
-            self.get_heartrate_from_mmwave()
-            self.heartrate = self.get_heartrate_from_ppg()
-            self.get_heartrate_from_rppg()
-            self.speak(words=f'Your heart rate is {self.heartrate}')
+            if self.fused_bpm:
+                self.heartrate = round(self.fused_bpm)
+                self.speak(words=f'Your heart rate is about {self.heartrate} beats per minute')
+            else:
+                self.speak(words="I can't read your heart rate right now")
             self.state = 'Active'
 
         if self.state != self.face_for:

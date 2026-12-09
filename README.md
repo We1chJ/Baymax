@@ -130,6 +130,21 @@ printf '%s\n' 'IP: \4{wlan0}' | sudo tee -a /etc/issue
 The IP line is blank if Wi-Fi isn't connected yet; press Enter on a keyboard to
 redraw it.
 
+### OpenAI key (one time)
+
+FSM sends what it hears to OpenAI, which writes Baymax's replies and picks the next
+state. Without a key (or without internet) it falls back to the keyword commands.
+
+1. Create a key at https://platform.openai.com/api-keys (the account needs billing set up).
+2. Put it in `~/Baymax/.env` on the Pi. `.env` is in `.gitignore`, so it is never committed.
+
+```bash
+nano ~/Baymax/.env          # add one line:  OPENAI_API_KEY=sk-...   then Ctrl+O, Enter, Ctrl+X
+chmod 600 ~/Baymax/.env     # only the baymax user can read it
+```
+
+An `OPENAI_API_KEY` environment variable, if set, is used instead of the file.
+
 ### Web video server (one time)
 
 ```bash
