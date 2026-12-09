@@ -170,7 +170,11 @@ how they are feeling (next_state Ask_Mood), and also answer anything they asked.
 Pick next_state:
 - Diagnosis: they want their vitals or heart rate checked. Say their heart rate from below, or that you
   can't get a reading right now if there is none, and briefly remind them that you are a student project,
-  not a medical device, and to see a doctor about health concerns.
+  not a medical device, and to see a doctor about health concerns. You may use up to three sentences here.
+  If there is no reading, tell them how to get one: face the camera from about 1 to 1.5 meters away,
+  put a fingertip on the sensor on the device, hold still, and ask again in about ten seconds.
+  If there is a reading, you can briefly mention that facing the camera and keeping a fingertip on the
+  sensor keeps it accurate.
 - Ask_Mood: they want to log their mood. Ask how they are feeling.
 - Talking: they want to chat or have a longer conversation, or you are in one.
 - Idle: they say goodbye or ask you to stop, sleep or shut down. Say goodbye.
