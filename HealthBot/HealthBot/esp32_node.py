@@ -47,6 +47,7 @@ SAMPLE_RATE = 16000         # must match SAMPLE_RATE in esp32_mic_stream.ino
 MIC_CHUNK = 320             # samples per /microphone message (20 ms)
 SPK_CHUNK = 320             # samples per speaker frame sent to the ESP32 (20 ms)
 SPK_LEAD = 0.1              # s of speaker audio sent ahead of real time, so the ESP32 never runs dry
+SPK_JAMMED_WRITES = 3       # this many speaker writes in a row timing out = the ESP32's USB input is stuck
 AUD_HEADER = 12             # AudioPacket header: magic, seq, sampleRate, numSamples
 FINGER = 3                  # PPG status: finger detected
 VOICE_TOPIC = '/microphone'
@@ -240,6 +241,7 @@ class Esp32Node(Node):
     def play_speaker(self):
         """Background thread: send queued speaker audio to the ESP32 at real-time speed."""
         due = 0.0  # time.monotonic() when the next chunk starts playing
+        timeouts = 0  # speaker writes in a row that timed out
         while True:
             chunk = self.spk_queue.get()
             now = time.monotonic()
@@ -251,6 +253,14 @@ class Esp32Node(Node):
                 continue                            # ESP32 not connected: drop the audio
             try:
                 ser.write(make_frame(b'SPK0' + chunk))
+                timeouts = 0
+            except serial.SerialTimeoutException:
+                # the ESP32 sends but won't take data: seen after it got audio while rebooting
+                timeouts += 1
+                if timeouts == SPK_JAMMED_WRITES:
+                    self.get_logger().error(
+                        'ESP32 is not taking speaker audio (writes time out): '
+                        'unplug and replug the ESP32 USB cable')
             except (serial.SerialException, OSError):
                 pass                                # read_serial notices and reconnects
 
