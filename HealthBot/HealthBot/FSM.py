@@ -159,8 +159,8 @@ class HealthBot(Node):
         self.heartrate = -1         # Represents no heartrate yet logged
 
         # Setting up Voice models
-        # base.en: most accurate on the Pi in our test; local_files_only: never go online
-        self.model = WhisperModel('base.en', device='cpu', compute_type='int8',
+        # tiny.en: fastest; base.en was more accurate in our test. local_files_only: never go online
+        self.model = WhisperModel('tiny.en', device='cpu', compute_type='int8',
                                   local_files_only=True)
 
         # ESP32 mic and speaker, through the esp32 node
@@ -263,11 +263,14 @@ class HealthBot(Node):
     def transcribe(self, audio: bytes):
         """Turn one sentence of 16-bit audio into text and queue it for listen()."""
         samples = np.frombuffer(audio, np.int16).astype(np.float32) / 32768
-        # the prompt makes Whisper expect the made-up word "Baymax" (else "VMAX", "pre-max")
-        segments, _ = self.model.transcribe(samples, language='en', initial_prompt='Baymax.')
+        start = time.monotonic()
+        # the prompt makes Whisper expect the made-up word "Baymax" (else "VMAX", "pre-max");
+        # beam_size=1 and no timestamps: faster decoding
+        segments, _ = self.model.transcribe(samples, language='en', initial_prompt='Baymax.',
+                                            beam_size=1, without_timestamps=True)
         text = ' '.join(seg.text.strip() for seg in segments).strip()
         if text and text not in AVOID_WORDS:
-            print(f'Heard: {text}')
+            print(f'Heard ({time.monotonic() - start:.1f} s): {text}')
             self.heard.put(text)
 
     def command(self, words: str) -> str:
