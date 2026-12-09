@@ -161,18 +161,25 @@ LLM_INSTRUCTIONS = """You are Baymax, a friendly health companion robot made as 
 Your reply is spoken aloud, so use one or two short, plain sentences: no lists, markdown or emoji.
 What you hear comes from speech-to-text and may contain mistakes: answer what the person most likely meant.
 Some of it may be background chatter not meant for you: then reply with an empty string and keep the current state.
+Lines in [square brackets] are what the robot noticed, not speech.
+Your reply is the only thing the robot says, so it must do the whole job of the state you pick.
+
+If this is the first conversation since the robot started, briefly introduce yourself as Baymax and ask
+how they are feeling (next_state Ask_Mood), and also answer anything they asked.
 
 Pick next_state:
-- Diagnosis: they want their vitals or heart rate checked. Reply with a short acknowledgement only;
-  the robot then says a disclaimer and the sensor reading itself.
-- Ask_Mood: they want to log their mood. Reply with a short acknowledgement only; the robot asks itself.
+- Diagnosis: they want their vitals or heart rate checked. Say their heart rate from below, or that you
+  can't get a reading right now if there is none, and briefly remind them that you are a student project,
+  not a medical device, and to see a doctor about health concerns.
+- Ask_Mood: they want to log their mood. Ask how they are feeling.
 - Talking: they want to chat or have a longer conversation, or you are in one.
-- Idle: they say goodbye or ask you to stop, sleep or shut down.
+- Idle: they say goodbye or ask you to stop, sleep or shut down. Say goodbye.
 - Active: anything else.
 
 Never diagnose or give medical advice beyond general wellbeing tips; suggest seeing a doctor for
 health concerns. Only mention health numbers given below, never estimate or invent them.
 
+First conversation since the robot started: {first_time}
 Current state: {state}
 Latest heart rate (fused from the sensors): {heart_rate}
 Mood seen by the camera: {mood}"""
@@ -412,6 +419,7 @@ class HealthBot(Node):
         words = words.lower()
         return any(wake in words for wake in WAKE_WORDS)
 
+
     def command(self, words: str) -> str:
         """Return the state a voice command asks for, or '' (see WAKE_WORDS and COMMANDS)."""
         words = words.lower()  # Ensure uniformity
@@ -443,7 +451,8 @@ class HealthBot(Node):
     def llm_context(self) -> dict:
         """What the LLM is told about now: the state, the fused heart rate and the camera's mood."""
         mood = self.fresh(MOOD_TOPIC, '', log=False)
-        return {'state': self.state,
+        return {'first_time': 'yes' if self.is_startup else 'no',
+                'state': self.state,
                 'heart_rate': f'{self.fused_bpm:.0f} BPM' if self.fused_bpm else 'no reading',
                 'mood': mood if mood not in ('', 'away') else 'unknown'}
 
@@ -621,17 +630,20 @@ class HealthBot(Node):
             self.last_seen = time.time()
 
         if self.state == 'Idle':
-            # The wake word or someone arriving wakes it, into a new conversation;
-            # "Baymax, check my vitals" also goes to the LLM, which can go straight to Diagnosis
+            # The wake word or someone arriving wakes it, into a new conversation; what woke it
+            # goes to the LLM, which greets them ("Baymax, check my vitals" goes straight to Diagnosis)
             words = self.listen()
             if self.has_wake_word(words) or arrived:
                 self.state = 'Active'
                 self.tell_llm('reset')
                 if words:
                     self.hear(words)
+                elif self.llm_key:
+                    self.hear('[Someone just walked up to you and has not said anything yet.]')
 
         # The LLM's answers (see llm_loop): say the reply, then go to the state it picked.
         # Code has the last word: only LLM_STATES, and only while still in a chat state
+        llm_spoke = False  # the LLM's reply already did this state's talking: skip the fixed lines
         while not self.llm_out.empty():
             words, next_state, reply = self.llm_out.get()
             if self.state not in CHAT_STATES:
@@ -640,14 +652,16 @@ class HealthBot(Node):
                 next_state = self.command(words) or self.state
             if reply:
                 self.speak(reply, record=False)
+                llm_spoke = True
             if next_state in LLM_STATES:
                 self.state = next_state
 
         if self.state == 'Active' and self.is_startup:
-            # On first startup, ask for the mood
-            self.speak(words='Hello I am Baymax')
+            # On first startup, greet and ask for the mood (with the LLM, its reply does this)
             self.is_startup = False
-            self.state = 'Ask_Mood'
+            if not self.llm_key:
+                self.speak(words='Hello I am Baymax')
+                self.state = 'Ask_Mood'
 
         if self.state in CHAT_STATES:
             # Awake: every sentence goes to the LLM, no wake word needed
@@ -657,20 +671,24 @@ class HealthBot(Node):
 
             # TODO: Implement timeout to turn back to idle
 
+        # Fixed lines below are only said when the LLM didn't (no key, OpenAI failed, empty reply)
         if self.state == 'Ask_Mood':
-            self.speak(words='Hello, could I ask you what your mood currently is?')
+            if not llm_spoke:
+                self.speak(words='Hello, could I ask you what your mood currently is?')
             self.get_mood_from_camera()
             self.get_mood_from_user()
             self.state = 'Active'   # the answer is heard in Active and goes to the LLM
         elif self.state == 'Diagnosis':
-            self.speak(words="""This is a college student project.
-                                Biometric data and insights are inaccurate.
-                                Consult a doctor if you have health concern""")
             if self.fused_bpm:
                 self.heartrate = round(self.fused_bpm)
-                self.speak(words=f'Your heart rate is about {self.heartrate} beats per minute')
-            else:
-                self.speak(words="I can't read your heart rate right now")
+            if not llm_spoke:
+                self.speak(words="""This is a college student project.
+                                    Biometric data and insights are inaccurate.
+                                    Consult a doctor if you have health concern""")
+                if self.fused_bpm:
+                    self.speak(words=f'Your heart rate is about {self.heartrate} beats per minute')
+                else:
+                    self.speak(words="I can't read your heart rate right now")
             self.state = 'Active'
 
         if self.state != self.face_for:
