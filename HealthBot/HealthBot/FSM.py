@@ -56,7 +56,7 @@ import queue
 import threading
 import numpy as np
 import webrtcvad
-from faster_whisper import WhisperModel
+from moonshine_voice import ModelArch, Transcriber, TranscriptEventListener, get_model_for_language
 
 # Text to speech
 import array
@@ -119,7 +119,9 @@ VOICE_PATH = os.path.join(os.path.dirname(os.path.realpath(__file__)),
 SPEAKER_VOLUME = 1.0        # gain on speak() audio: 0.5 = half the amplitude
 
 # --- Voice commands: a waking word plus a phrase ---
-WAKE_WORDS = ['baymax', 'bay max', 'navi', 'navy', 'babymax']  # Whisper often writes Navi as "Navy"
+WAKE_WORDS = ['baymax', 'bay max', 'navi', 'navy', 'babymax',  # Whisper often writes Navi as "Navy"
+              # how Moonshine hears "Baymax" (tested on the Pi)
+              'bmax', 'b max', 'vmax', 'v max', 'bamax', 'bmx', 'the max', 'the next', 'in x']
 
 # TODO: look into an intelligent way to create commands
 # This could be finding word similarity/intention similarity
@@ -137,6 +139,17 @@ COMMANDS = {
 AVOID_WORDS = ['Thank You.', 'Thanks for watching!', 'Thank you.', 'Cough',
                '.', 'You']
 MOODS = []
+
+
+class LineCollector(TranscriptEventListener):
+    """Moonshine listener that keeps the text of every finished line."""
+
+    def __init__(self):
+        super().__init__()
+        self.lines = []
+
+    def on_line_completed(self, event):
+        self.lines.append(event.line.text.strip())
 
 
 class HealthBot(Node):
@@ -159,9 +172,10 @@ class HealthBot(Node):
         self.heartrate = -1         # Represents no heartrate yet logged
 
         # Setting up Voice models
-        # tiny.en: fastest; base.en was more accurate in our test. local_files_only: never go online
-        self.model = WhisperModel('tiny.en', device='cpu', compute_type='int8',
-                                  local_files_only=True)
+        # Moonshine Small Streaming: ~0.7 s after you stop talking on the Pi (Whisper base.en ~2.7 s).
+        # Loads from ~/.cache/moonshine_voice; downloads only if the model is missing there.
+        path, arch = get_model_for_language('en', ModelArch.SMALL_STREAMING)
+        self.transcriber = Transcriber(model_path=path, model_arch=arch)
 
         # ESP32 mic and speaker, through the esp32 node
         self.mic_audio = queue.Queue()                # mic samples (bytes) not yet read by listen_loop
@@ -236,42 +250,44 @@ class HealthBot(Node):
 
     def listen_loop(self):
         """
-        Background thread: ESP32 mic (VOICE_TOPIC) -> VAD -> Whisper -> self.heard.
+        Background thread: ESP32 mic (VOICE_TOPIC) -> VAD -> Moonshine -> self.heard.
 
-        Collects 30 ms frames while someone talks. Once they pause for
-        SILENCE_LIMIT_SEC, the sentence is transcribed and queued for listen().
+        Streams 30 ms frames into Moonshine while someone talks, so it transcribes as
+        they speak. Once they pause for SILENCE_LIMIT_SEC, the sentence's text is
+        queued for listen().
         """
         vad = webrtcvad.Vad(VAD_MODE)
-        speech = []  # frames of the sentence being spoken
-        quiet = 0    # frames of silence since the last speech
-        buf = b''    # mic samples received but not yet cut into frames
+        stream = None  # Moonshine stream of the sentence being spoken
+        frames = 0     # frames fed to it
+        quiet = 0      # frames of silence since the last speech
+        buf = b''      # mic samples received but not yet cut into frames
         while True:
             while len(buf) < 2 * FRAME_SIZE:
                 buf += self.mic_audio.get()  # waits for the esp32 node to publish more
             frame, buf = buf[:2 * FRAME_SIZE], buf[2 * FRAME_SIZE:]
-            if vad.is_speech(frame, SAMPLE_RATE):
-                speech.append(frame)
-                quiet = 0
-            elif speech:
-                speech.append(frame)  # keep short pauses between words
-                quiet += 1
-                if quiet * FRAME_DURATION_MS / 1000 >= SILENCE_LIMIT_SEC:
-                    if (len(speech) - quiet) * FRAME_DURATION_MS / 1000 >= MIN_SPEECH_SEC:
-                        self.transcribe(b''.join(speech))
-                    speech, quiet = [], 0
-
-    def transcribe(self, audio: bytes):
-        """Turn one sentence of 16-bit audio into text and queue it for listen()."""
-        samples = np.frombuffer(audio, np.int16).astype(np.float32) / 32768
-        start = time.monotonic()
-        # the prompt makes Whisper expect the made-up word "Baymax" (else "VMAX", "pre-max");
-        # beam_size=1 and no timestamps: faster decoding
-        segments, _ = self.model.transcribe(samples, language='en', initial_prompt='Baymax.',
-                                            beam_size=1, without_timestamps=True)
-        text = ' '.join(seg.text.strip() for seg in segments).strip()
-        if text and text not in AVOID_WORDS:
-            print(f'Heard ({time.monotonic() - start:.1f} s): {text}')
-            self.heard.put(text)
+            is_speech = vad.is_speech(frame, SAMPLE_RATE)
+            if is_speech and stream is None:  # a sentence starts
+                lines = LineCollector()
+                stream = self.transcriber.create_stream()
+                stream.add_listener(lines)
+                stream.start()
+                frames = 0
+            if stream is None:
+                continue
+            # pauses between words are fed too
+            stream.add_audio((np.frombuffer(frame, np.int16) / 32768).tolist(), SAMPLE_RATE)
+            frames += 1
+            quiet = 0 if is_speech else quiet + 1
+            if quiet * FRAME_DURATION_MS / 1000 >= SILENCE_LIMIT_SEC:  # the sentence ends
+                start = time.monotonic()
+                stream.stop()  # finishes the last line
+                stream.close()
+                stream = None
+                text = ' '.join(lines.lines).strip()
+                if ((frames - quiet) * FRAME_DURATION_MS / 1000 >= MIN_SPEECH_SEC
+                        and text and text not in AVOID_WORDS):
+                    print(f'Heard ({time.monotonic() - start:.1f} s): {text}')
+                    self.heard.put(text)
 
     def command(self, words: str) -> str:
         """Return the state a voice command asks for, or '' (see WAKE_WORDS and COMMANDS)."""
