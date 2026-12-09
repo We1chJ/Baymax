@@ -45,7 +45,7 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import Image, LaserScan
 from std_msgs.msg import Bool, Float32, Int16MultiArray, String
 
@@ -77,6 +77,7 @@ FUSED_HR_TOPIC = '/fsm/fused_heart_rate'      # from this node (std_msgs/Float32
 MOOD_TOPIC = '/emotion/mood'                  # emotion_node (std_msgs/String)
 FACE_STATE_TOPIC = '/face/state'              # to face_node (std_msgs/String)
 FACE_EXPRESSION_TOPIC = '/face/expression'    # to face_node (std_msgs/String)
+FSM_STATE_TOPIC = '/fsm/state'                # from this node (std_msgs/String), on every state change
 
 # --- Paths/Ports ---
 
@@ -164,6 +165,11 @@ class HealthBot(Node):
         super().__init__('HealthBot')
 
         self.is_startup = True      # On startup
+
+        # Current state, published on every change (see the state setter); transient local:
+        # a subscriber that starts later still gets the latest one
+        self.state_pub = self.create_publisher(
+            String, FSM_STATE_TOPIC, QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.state = 'Idle'
 
         self.heartrate = -1         # Represents no heartrate yet logged
@@ -223,6 +229,18 @@ class HealthBot(Node):
         self.wait_start = time.time()
         self.frames = 0
         self.create_timer(0.1, self.loop)
+
+    @property
+    def state(self) -> str:
+        """Current FSM state (Idle, Active, Ask_Mood, Talking, Diagnosis)."""
+        return self._state
+
+    @state.setter
+    def state(self, new: str):
+        """Change state; publish it on FSM_STATE_TOPIC if it changed, even if it lasts one tick."""
+        if new != getattr(self, '_state', None):
+            self.state_pub.publish(String(data=new))
+        self._state = new
 
     def fresh(self, topic: str, default, log: bool = True):
         """Return the latest value on a topic, or default if none arrived in the last MAX_AGE s."""
