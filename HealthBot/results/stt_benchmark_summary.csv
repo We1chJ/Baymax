@@ -1,0 +1,16 @@
+run,engine,model,settings,word_accuracy_pct,word_errors,ref_words,commands_detected,avg_latency_s,max_latency_s
+1_whisper_beam5,faster-whisper,base,"int8, beam 5, no prompt",33.3,10,15,2/4,,
+1_whisper_beam5,faster-whisper,base.en,"int8, beam 5, no prompt",33.3,10,15,1/4,,
+1_whisper_beam5,faster-whisper,base.en,"int8, beam 5, prompt ""Baymax.""",86.7,2,15,2/4,,
+1_whisper_beam5,faster-whisper,tiny.en,"int8, beam 5, prompt ""Baymax.""",40.0,9,15,0/4,,
+1_whisper_beam5,faster-whisper,distil-small.en,"int8, beam 5, prompt ""Baymax.""",20.0,12,15,0/4,,
+1_whisper_beam5,faster-whisper,small.en,"int8, beam 5, prompt ""Baymax.""",53.3,7,15,1/4,,
+2_fast,faster-whisper,base.en,"int8, beam 1, no timestamps, prompt ""Baymax.""",80.0,3,15,2/4,2.73,3.03
+2_fast,faster-whisper,tiny.en,"int8, beam 1, no timestamps, prompt ""Baymax.""",6.7,14,15,1/4,2.59,8.36
+2_fast,moonshine,tiny,"non-streaming model, fed in real time",33.3,10,15,1/4,0.14,0.48
+2_fast,moonshine,base,"non-streaming model, fed in real time",26.7,11,15,1/4,0.53,1.19
+2_fast,moonshine,tiny-streaming,"streaming, fed in real time",33.3,10,15,2/4,0.04,0.11
+2_fast,moonshine,small-streaming,"streaming, fed in real time",53.3,7,15,4/4,0.67,1.41
+2_fast,moonshine,medium-streaming,"streaming, fed in real time",46.7,8,15,2/4,0.85,2.06
+3_live,moonshine,small-streaming,"streaming, all nodes running",,,,,1.32,1.9
+3_live,moonshine,tiny-streaming,"streaming, all nodes running",,,,,0.39,1.7

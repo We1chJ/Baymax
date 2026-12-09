@@ -1,0 +1,101 @@
+run,condition,engine,model,settings,sentence,reference,transcript,latency_s,ref_words,word_errors,expected_command,detected_command
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base,"int8, beam 5, no prompt",1,"Baymax, check my vitals","VMAX, check my vitals.",,4,1,Diagnosis,Diagnosis
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base,"int8, beam 5, no prompt",2,"Baymax, log my mood",in the next log my mood.,,4,3,Ask_Mood,Ask_Mood
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base,"int8, beam 5, no prompt",3,"Baymax, I'd like to talk",pretty much I like to talk.,,5,3,Talking,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base,"int8, beam 5, no prompt",4,"Baymax, shutdown",pre-max short term.,,2,3,Active,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base,"int8, beam 5, no prompt",5,(noise),,,,,,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base,"int8, beam 5, no prompt",6,(noise),,,,,,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 5, no prompt",1,"Baymax, check my vitals","VMAX, check my vitals.",,4,1,Diagnosis,Diagnosis
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 5, no prompt",2,"Baymax, log my mood",He maxed a lot of my mood.,,4,5,Ask_Mood,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 5, no prompt",3,"Baymax, I'd like to talk",I'd like to talk,,5,1,Talking,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 5, no prompt",4,"Baymax, shutdown",pre-max shot down.,,2,3,Active,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 5, no prompt",5,(noise),,,,,,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 5, no prompt",6,(noise),Yeah.,,,,,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 5, prompt ""Baymax.""",1,"Baymax, check my vitals",Check my vitals.,,4,1,Diagnosis,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 5, prompt ""Baymax.""",2,"Baymax, log my mood","Baymax, log my mood.",,4,0,Ask_Mood,Ask_Mood
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 5, prompt ""Baymax.""",3,"Baymax, I'd like to talk","Baymax, I'd like to talk.",,5,0,Talking,Talking
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 5, prompt ""Baymax.""",4,"Baymax, shutdown",Baymax Shotdown.,,2,1,Active,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 5, prompt ""Baymax.""",5,(noise),,,,,,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 5, prompt ""Baymax.""",6,(noise),,,,,,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,tiny.en,"int8, beam 5, prompt ""Baymax.""",1,"Baymax, check my vitals",Check my v-max. Check my v-max.,,4,4,Diagnosis,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,tiny.en,"int8, beam 5, prompt ""Baymax.""",2,"Baymax, log my mood","Next, I'll have my mood.",,4,3,Ask_Mood,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,tiny.en,"int8, beam 5, prompt ""Baymax.""",3,"Baymax, I'd like to talk",I'd like to talk.,,5,1,Talking,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,tiny.en,"int8, beam 5, prompt ""Baymax.""",4,"Baymax, shutdown",Baymax children.,,2,1,Active,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,tiny.en,"int8, beam 5, prompt ""Baymax.""",5,(noise),,,,,,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,tiny.en,"int8, beam 5, prompt ""Baymax.""",6,(noise),,,,,,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,distil-small.en,"int8, beam 5, prompt ""Baymax.""",1,"Baymax, check my vitals","Bay Max, check my widows.",,4,3,Diagnosis,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,distil-small.en,"int8, beam 5, prompt ""Baymax.""",2,"Baymax, log my mood","The next love, my mood.",,4,3,Ask_Mood,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,distil-small.en,"int8, beam 5, prompt ""Baymax.""",3,"Baymax, I'd like to talk","Max, I like to talk.",,5,2,Talking,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,distil-small.en,"int8, beam 5, prompt ""Baymax.""",4,"Baymax, shutdown",Be an extra tell.,,2,4,Active,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,distil-small.en,"int8, beam 5, prompt ""Baymax.""",5,(noise),Yeah.,,,,,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,distil-small.en,"int8, beam 5, prompt ""Baymax.""",6,(noise),Yeah.,,,,,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,small.en,"int8, beam 5, prompt ""Baymax.""",1,"Baymax, check my vitals",Check my vitals.,,4,1,Diagnosis,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,small.en,"int8, beam 5, prompt ""Baymax.""",2,"Baymax, log my mood",Baymax loved my mood.,,4,1,Ask_Mood,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,small.en,"int8, beam 5, prompt ""Baymax.""",3,"Baymax, I'd like to talk","Baymax, I'd like to talk.",,5,0,Talking,Talking
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,small.en,"int8, beam 5, prompt ""Baymax.""",4,"Baymax, shutdown",See you next short time.,,2,5,Active,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,small.en,"int8, beam 5, prompt ""Baymax.""",5,(noise),,,,,,
+1_whisper_beam5,"offline, Pi idle, stt_test.wav",faster-whisper,small.en,"int8, beam 5, prompt ""Baymax.""",6,(noise),,,,,,
+2_fast,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 1, no timestamps, prompt ""Baymax.""",1,"Baymax, check my vitals",Check my vidars.,2.96,4,2,Diagnosis,
+2_fast,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 1, no timestamps, prompt ""Baymax.""",2,"Baymax, log my mood","Baymax, log my mood.",2.81,4,0,Ask_Mood,Ask_Mood
+2_fast,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 1, no timestamps, prompt ""Baymax.""",3,"Baymax, I'd like to talk","Baymax, I'd like to talk.",3.03,5,0,Talking,Talking
+2_fast,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 1, no timestamps, prompt ""Baymax.""",4,"Baymax, shutdown",Baymax.,2.62,2,1,Active,
+2_fast,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 1, no timestamps, prompt ""Baymax.""",5,(noise),,2.47,,,,
+2_fast,"offline, Pi idle, stt_test.wav",faster-whisper,base.en,"int8, beam 1, no timestamps, prompt ""Baymax.""",6,(noise),,2.49,,,,
+2_fast,"offline, Pi idle, stt_test.wav",faster-whisper,tiny.en,"int8, beam 1, no timestamps, prompt ""Baymax.""",1,"Baymax, check my vitals",Check my v-max. Check my v-max. Check my v-max.,8.36,4,7,Diagnosis,
+2_fast,"offline, Pi idle, stt_test.wav",faster-whisper,tiny.en,"int8, beam 1, no timestamps, prompt ""Baymax.""",2,"Baymax, log my mood",The max log my mood.,1.37,4,2,Ask_Mood,Ask_Mood
+2_fast,"offline, Pi idle, stt_test.wav",faster-whisper,tiny.en,"int8, beam 1, no timestamps, prompt ""Baymax.""",3,"Baymax, I'd like to talk",I love to talk.,1.36,5,3,Talking,
+2_fast,"offline, Pi idle, stt_test.wav",faster-whisper,tiny.en,"int8, beam 1, no timestamps, prompt ""Baymax.""",4,"Baymax, shutdown",Baymax should have.,1.32,2,2,Active,
+2_fast,"offline, Pi idle, stt_test.wav",faster-whisper,tiny.en,"int8, beam 1, no timestamps, prompt ""Baymax.""",5,(noise),,1.53,,,,
+2_fast,"offline, Pi idle, stt_test.wav",faster-whisper,tiny.en,"int8, beam 1, no timestamps, prompt ""Baymax.""",6,(noise),,1.58,,,,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,tiny,"non-streaming model, fed in real time",1,"Baymax, check my vitals","Bmax, check my lidos.",0.48,4,2,Diagnosis,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,tiny,"non-streaming model, fed in real time",2,"Baymax, log my mood","In X, log my mood.",0.01,4,2,Ask_Mood,Ask_Mood
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,tiny,"non-streaming model, fed in real time",3,"Baymax, I'd like to talk",The exact like to talk.,0.01,5,2,Talking,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,tiny,"non-streaming model, fed in real time",4,"Baymax, shutdown","We make sure, yeah.",0.37,2,4,Active,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,tiny,"non-streaming model, fed in real time",5,(noise),,0.0,,,,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,tiny,"non-streaming model, fed in real time",6,(noise),,0.0,,,,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,base,"non-streaming model, fed in real time",1,"Baymax, check my vitals",Bmax check my vitals,0.01,4,1,Diagnosis,Diagnosis
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,base,"non-streaming model, fed in real time",2,"Baymax, log my mood","Imag, slaughter my mood.",1.19,4,2,Ask_Mood,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,base,"non-streaming model, fed in real time",3,"Baymax, I'd like to talk",Pretty much. I like to talk.,1.16,5,3,Talking,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,base,"non-streaming model, fed in real time",4,"Baymax, shutdown",But he makes sure down.,0.82,2,5,Active,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,base,"non-streaming model, fed in real time",5,(noise),,0.0,,,,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,base,"non-streaming model, fed in real time",6,(noise),,0.0,,,,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,tiny-streaming,"streaming, fed in real time",1,"Baymax, check my vitals",Bmax check my vitals.,0.11,4,1,Diagnosis,Diagnosis
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,tiny-streaming,"streaming, fed in real time",2,"Baymax, log my mood",In X log my mood.,0.01,4,2,Ask_Mood,Ask_Mood
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,tiny-streaming,"streaming, fed in real time",3,"Baymax, I'd like to talk",The next level to talk.,0.01,5,3,Talking,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,tiny-streaming,"streaming, fed in real time",4,"Baymax, shutdown",The next shot down.,0.09,2,4,Active,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,tiny-streaming,"streaming, fed in real time",5,(noise),,0.0,,,,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,tiny-streaming,"streaming, fed in real time",6,(noise),,0.0,,,,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,small-streaming,"streaming, fed in real time",1,"Baymax, check my vitals",Bmax check my vitals,1.21,4,1,Diagnosis,Diagnosis
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,small-streaming,"streaming, fed in real time",2,"Baymax, log my mood",The next log my mood.,1.37,4,2,Ask_Mood,Ask_Mood
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,small-streaming,"streaming, fed in real time",3,"Baymax, I'd like to talk",The Max I like to talk.,1.41,5,3,Talking,Talking
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,small-streaming,"streaming, fed in real time",4,"Baymax, shutdown",Vmax shutdown.,0.01,2,1,Active,Active
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,small-streaming,"streaming, fed in real time",5,(noise),,0.0,,,,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,small-streaming,"streaming, fed in real time",6,(noise),,0.0,,,,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,medium-streaming,"streaming, fed in real time",1,"Baymax, check my vitals","Baymax, check my vitals.",1.64,4,0,Diagnosis,Diagnosis
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,medium-streaming,"streaming, fed in real time",2,"Baymax, log my mood","Next, lock my minute.",1.38,4,3,Ask_Mood,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,medium-streaming,"streaming, fed in real time",3,"Baymax, I'd like to talk","Bamax, I like to talk.",2.06,5,2,Talking,Talking
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,medium-streaming,"streaming, fed in real time",4,"Baymax, shutdown",BMX shot down.,0.0,2,3,Active,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,medium-streaming,"streaming, fed in real time",5,(noise),,0.0,,,,
+2_fast,"offline, Pi idle, stt_test.wav",moonshine,medium-streaming,"streaming, fed in real time",6,(noise),,0.0,,,,
+3_live,"live, full launch on the Pi",moonshine,small-streaming,"streaming, VAD silence 0.5 s",1,,Hello? Can you hear me? Can you hear me?,0.7,,,,
+3_live,"live, full launch on the Pi",moonshine,small-streaming,"streaming, VAD silence 0.5 s",2,,How are you doing?,1.7,,,,
+3_live,"live, full launch on the Pi",moonshine,small-streaming,"streaming, VAD silence 0.5 s",3,,Who is this?,1.4,,,,
+3_live,"live, full launch on the Pi",moonshine,small-streaming,"streaming, VAD silence 0.5 s",4,,How are you doing?,1.7,,,,
+3_live,"live, full launch on the Pi",moonshine,small-streaming,"streaming, VAD silence 0.5 s",5,,My name's Jack.,1.9,,,,
+3_live,"live, full launch on the Pi",moonshine,small-streaming,"streaming, VAD silence 0.5 s",6,,How are you doing?,1.1,,,,
+3_live,"live, full launch on the Pi",moonshine,small-streaming,"streaming, VAD silence 0.5 s",7,,"I'm not really happy, to be honest.",1.8,,,,
+3_live,"live, full launch on the Pi",moonshine,small-streaming,"streaming, VAD silence 0.5 s",8,,I'm not really happy.,1.6,,,,
+3_live,"live, full launch on the Pi",moonshine,small-streaming,"streaming, VAD silence 0.5 s",9,,Help me.,1.3,,,,
+3_live,"live, full launch on the Pi",moonshine,small-streaming,"streaming, VAD silence 0.5 s",10,,Can you help me?,0.0,,,,
+3_live,"live, full launch on the Pi",moonshine,tiny-streaming,"streaming, VAD silence 0.5 s",1,,Hello? Can you hear me?,0.0,,,,
+3_live,"live, full launch on the Pi",moonshine,tiny-streaming,"streaming, VAD silence 0.5 s",2,,How are you doing?,0.6,,,,
+3_live,"live, full launch on the Pi",moonshine,tiny-streaming,"streaming, VAD silence 0.5 s",3,,I'm Jack.,0.0,,,,
+3_live,"live, full launch on the Pi",moonshine,tiny-streaming,"streaming, VAD silence 0.5 s",4,,I think I need help. I'm not feeling really well today right now.,1.7,,,,
+3_live,"live, full launch on the Pi",moonshine,tiny-streaming,"streaming, VAD silence 0.5 s",5,,I don't know what I'm doing because I think I feel pretty bad right now and,0.5,,,,
+3_live,"live, full launch on the Pi",moonshine,tiny-streaming,"streaming, VAD silence 0.5 s",6,,I am not really happy and I want to,0.3,,,,
+3_live,"live, full launch on the Pi",moonshine,tiny-streaming,"streaming, VAD silence 0.5 s",7,,Do something really bad in this society right now.,0.2,,,,
+3_live,"live, full launch on the Pi",moonshine,tiny-streaming,"streaming, VAD silence 0.5 s",8,,"Yeah, I don't know why you think I want to do something right now.",0.3,,,,
+3_live,"live, full launch on the Pi",moonshine,tiny-streaming,"streaming, VAD silence 0.5 s",9,,Baymax.,0.5,,,,
+3_live,"live, full launch on the Pi",moonshine,tiny-streaming,"streaming, VAD silence 0.5 s",10,,I'll be max.,0.6,,,,
+3_live,"live, full launch on the Pi",moonshine,tiny-streaming,"streaming, VAD silence 0.5 s",11,,Happy Mics.,0.0,,,,
+3_live,"live, full launch on the Pi",moonshine,tiny-streaming,"streaming, VAD silence 0.5 s",12,,"Uh, yo, Baymax, can you help me?",0.0,,,,

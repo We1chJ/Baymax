@@ -3,6 +3,51 @@
 **Things to talk about in the report**
 
 - Comparison of the speech-to-text models: Vosk, Whisper (large-v3, base / base.en), Moonshine Tiny Streaming vs Small Streaming. Compare speed vs accuracy on the Pi.
+  - Data for plots: `HealthBot/results/stt_benchmark_summary.csv` (one row per model) and `stt_benchmark_sentences.csv` (every sentence: transcript, latency, word errors, command detected). All tests 2026-12-08 on the Pi 5 CPU.
+  - Setup: ESP32 mic → 16 kHz over USB → FSM. webrtcvad (mode 3, 30 ms frames) ends a sentence after 0.5 s of silence. Latency = time from the end of that silence to the text.
+  - Test clip `stt_test.wav`: one speaker, 4 commands ("Baymax, check my vitals / log my mood / I'd like to talk / shutdown", 15 words) plus 2 noise segments. Word accuracy = 1 − word edit distance / 15. Commands = how many of the 4 `FSM.command()` maps to the right state.
+  - Round 1, Whisper sizes (faster-whisper, int8, beam 5, Pi idle): `base.en` + `initial_prompt="Baymax."` was best at 86.7%. small.en 53.3%, tiny.en 40.0%, base and base.en without the prompt 33.3%, distil-small.en 20.0%. A bigger model wasn't better here (small.en < base.en) and was ~3.6× slower (62.9 s vs 17.3 s for the 6 segments).
+  - The "Baymax." prompt is what fixes the name. Without it Whisper wrote "VMAX", "pre-max", "He maxed".
+  - Rejected: the whole command list as the prompt. It scored 100% only because the answers were in the prompt, it heard commands in plain noise, and one run hung for ~63 s.
+  - Why Whisper is slow: it always encodes a 30 s window, even for a 1 s command, so base.en costs ~2.5 s per sentence no matter how short (0.5 s noise segments still took 2.5 s). Faster decoding (beam 1, no timestamps) only trims the rest:
+    - base.en: 2.73 s avg (max 3.03 s), 80% accuracy.
+    - tiny.en: 2.59 s avg but 6.7% accuracy; it repeated itself on one sentence (8.36 s, "Check my v-max" ×3).
+  - Round 2, Moonshine (`moonshine-voice` 0.1.6, Pi idle, audio fed in real time like the mic):
+
+    | Model | Avg latency | Max | Word accuracy | Commands |
+    |---|---|---|---|---|
+    | Tiny Streaming | 0.04 s | 0.11 s | 33.3% | 2/4 |
+    | Small Streaming | 0.67 s | 1.41 s | 53.3% | 4/4 |
+    | Medium Streaming | 0.85 s | 2.06 s | 46.7% | 2/4 |
+    | Tiny (non-streaming) | 0.14 s | 0.48 s | 33.3% | 1/4 |
+    | Base (non-streaming) | 0.53 s | 1.19 s | 26.7% | 1/4 |
+
+    There is no Base Streaming model for English.
+  - Why Moonshine is faster: its encoder only processes the audio it gets, and the streaming models transcribe while you talk, so little is left to do after the silence.
+  - Moonshine has no prompt, so it rarely spells "Baymax" right ("Bmax", "Vmax", "In X", "The next", "The Max", "BMX", "Bamax"). Fix: those spellings were added to `WAKE_WORDS` in FSM.py.
+    - Caveat: the list was built from this same clip, so the command scores are optimistic.
+    - Risk: everyday words like "the next" plus a command phrase could trigger a command.
+  - Live on the robot (full launch, all nodes sharing the CPU, free conversation):
+    - Small Streaming: 1.32 s avg (0.0–1.9 s, 10 sentences). The other nodes roughly double its idle time.
+    - Tiny Streaming: 0.39 s avg (0.0–1.7 s, 12 sentences).
+    - By eye, both got conversational sentences right ("My name's Jack.", "I'm not really happy, to be honest.").
+    - Tiny heard the name as "Baymax.", "I'll be max." and "Happy Mics.".
+    - Long sentences get split at 0.5 s pauses.
+  - Current choice: Moonshine Tiny Streaming (FSM.py). Path: Whisper base (start) → base.en + prompt (most accurate, ~2.7 s, felt slow) → Moonshine Small Streaming → Tiny Streaming (fastest).
+  - What's left of the delay: the fixed 0.5 s silence wait, which decides when a sentence has ended. Shorter is faster but cuts off mid-sentence pauses. Ideas, not tried:
+    - 0.3 s silence;
+    - act on Moonshine's in-progress text for commands;
+    - pause rPPG/emotion while someone talks.
+  - Not tested:
+    - Vosk: fast and streaming, and can be limited to a command list, but weaker on free speech.
+    - Whisper large-v3: too big for the Pi 5 CPU per Moonshine's table.
+    - whisper.cpp.
+    - Parakeet TDT 0.11B via sherpa-onnx: 4.2% WER and RTF 0.12 on a Pi CM5, but 1.2 GB RAM (third-party blog).
+  - Moonshine's own Pi 5 numbers (vendor, not independent): Tiny Streaming 237 ms, Small Streaming 527 ms, Medium Streaming 802 ms, vs Whisper Tiny 5863 ms and Whisper Small 10397 ms.
+  - Limits: one speaker, one 15-word clip, one run per model. Round 1 timed only the total per model, and its first sentence included model warm-up, so it has no per-sentence latency.
+  - Side notes:
+    - Speech was clipping at the mic (peak −0.2 dBFS) before; now −5 to −15 dBFS.
+    - The Pi's internet was ~18 KB/s, so `pip` and model downloads failed. The Moonshine wheel and models (614 MB) were downloaded on the Mac and copied over.
 - Comparison of the heart-rate sensor fusion algorithms: Method 1 (confidence-weighted fusion) vs Method 2 (1-D Kalman filter).
 
 plug in the power for tpsekaer into the wall constant power supply. Battery bank will go idle and not supply enough current after a while
