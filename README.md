@@ -1,5 +1,10 @@
 # Baymax
 
+**Things to talk about in the report**
+
+- Comparison of the speech-to-text models: Vosk, Whisper (large-v3, base / base.en), Moonshine Tiny Streaming vs Small Streaming. Compare speed vs accuracy on the Pi.
+- Comparison of the heart-rate sensor fusion algorithms: Method 1 (confidence-weighted fusion) vs Method 2 (1-D Kalman filter).
+
 plug in the power for tpsekaer into the wall constant power supply. Battery bank will go idle and not supply enough current after a while
 
 HealthBot: a Raspberry Pi 5 robot that reads heart rate (fingertip PPG, camera

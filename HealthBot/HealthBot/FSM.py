@@ -172,9 +172,10 @@ class HealthBot(Node):
         self.heartrate = -1         # Represents no heartrate yet logged
 
         # Setting up Voice models
-        # Moonshine Small Streaming: ~0.7 s after you stop talking on the Pi (Whisper base.en ~2.7 s).
+        # Moonshine Tiny Streaming: ~0.04 s after you stop talking on an idle Pi, but less accurate
+        # than SMALL_STREAMING (~0.7 s). Whisper base.en was ~2.7 s.
         # Loads from ~/.cache/moonshine_voice; downloads only if the model is missing there.
-        path, arch = get_model_for_language('en', ModelArch.SMALL_STREAMING)
+        path, arch = get_model_for_language('en', ModelArch.TINY_STREAMING)
         self.transcriber = Transcriber(model_path=path, model_arch=arch)
 
         # ESP32 mic and speaker, through the esp32 node
