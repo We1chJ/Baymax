@@ -146,7 +146,6 @@ LLM_URL = 'https://api.openai.com/v1/responses'
 LLM_MODEL = 'gpt-6-luna'     # OpenAI's efficient model for focused tasks (docs, Dec 2026)
 LLM_TIMEOUT_SEC = 10.0       # give up (and use keyword commands) after this long
 LLM_HISTORY = 20             # last messages of the conversation sent with each request
-CHAT_STATES = ('Active', 'Talking')                              # states where speech goes to the LLM
 LLM_STATES = ['Active', 'Talking', 'Ask_Mood', 'Diagnosis', 'Idle']  # states the LLM may pick
 LLM_SCHEMA = {               # the LLM must answer in exactly this shape
     'type': 'object',
@@ -167,17 +166,22 @@ Your reply is the only thing the robot says, so it must do the whole job of the 
 If this is the first conversation since the robot started, briefly introduce yourself as Baymax and ask
 how they are feeling (next_state Ask_Mood), and also answer anything they asked.
 
-Pick next_state:
+Pick next_state. Diagnosis, Ask_Mood and Talking are tasks: the robot stays in one until you pick
+another state, so keep the current task's state while it is still going on, and pick Active (or the
+state they now want) once it is done.
 - Diagnosis: they want their vitals or heart rate checked. Say their heart rate from below, or that you
   can't get a reading right now if there is none. You may use up to three sentences here.
   If there is no reading, tell them how to get one: face the camera from about 1 to 1.5 meters away,
-  put a fingertip on the sensor on the device, hold still, and ask again in about ten seconds.
-  If there is a reading, you can briefly mention that facing the camera and keeping a fingertip on the
-  sensor keeps it accurate.
-- Ask_Mood: they want to log their mood. Ask how they are feeling.
-- Talking: they want to chat or have a longer conversation, or you are in one.
+  put a fingertip on the sensor on the device, hold still, and ask again in about ten seconds; stay in
+  Diagnosis while they try. If there is a reading, you can briefly mention that facing the camera and
+  keeping a fingertip on the sensor keeps it accurate. It is done once you have told them a reading and
+  answered their questions about it, or they give up.
+- Ask_Mood: they want to log their mood. Ask how they are feeling. It is done once they have told you
+  how they feel and you have acknowledged it, or they don't want to say.
+- Talking: they want to chat or have a longer conversation. It is done when they change the subject
+  to something else or stop chatting.
 - Idle: they say goodbye or ask you to stop, sleep or shut down. Say goodbye.
-- Active: anything else.
+- Active: no task is going on.
 
 Never diagnose or give medical advice beyond general wellbeing tips; suggest seeing a doctor for
 health concerns. Only mention health numbers given below, never estimate or invent them.
@@ -323,6 +327,7 @@ class HealthBot(Node):
         self.face_state_pub = self.create_publisher(String, FACE_STATE_TOPIC, 10)
         self.face_expression_pub = self.create_publisher(String, FACE_EXPRESSION_TOPIC, 10)
         self.face_for = None        # FSM state the face was last set for
+        self.prev_state = None      # state at the end of the last loop() step: tells a state was just entered
         self.last_seen = 0.0        # time.time() someone was last in front of the radar or camera
 
         # Fused heart rate, once a second (see fuse_heart_rate)
@@ -621,9 +626,10 @@ class HealthBot(Node):
         States:
             Idle: Wakes up on the wake word, or when someone arrives (mmWave presence or a face)
             Active: Everything heard goes to the LLM, which replies and picks the next state
-            Ask_Mood: Ask the user for their mood
+            Ask_Mood: Ask the user for their mood (until the LLM decides it's done)
             Talking: Conversation with the LLM (same as Active, happier face)
-            Diagnosis: Disclaimer, then the fused heart rate
+            Diagnosis: The fused heart rate (until the LLM decides it's done)
+            Without the LLM, Ask_Mood and Diagnosis say fixed lines and go straight back to Active
         """
         # Someone "arrives" when seen after nobody for AWAY_SEC. Tracked in every state, so after
         # "Baymax, shut down" Idle doesn't wake again until they leave and come back
@@ -649,7 +655,7 @@ class HealthBot(Node):
         llm_spoke = False  # the LLM's reply already did this state's talking: skip the fixed lines
         while not self.llm_out.empty():
             words, next_state, reply = self.llm_out.get()
-            if self.state not in CHAT_STATES:
+            if self.state == 'Idle':
                 continue                                   # e.g. shut down while it was thinking
             if next_state is None:                         # OpenAI failed: keyword commands
                 next_state = self.command(words) or self.state
@@ -666,22 +672,25 @@ class HealthBot(Node):
                 self.speak(words='Hello I am Baymax')
                 self.state = 'Ask_Mood'
 
-        if self.state in CHAT_STATES:
-            # Awake: every sentence goes to the LLM, no wake word needed
+        if self.state != 'Idle':
+            # Awake (any state): every sentence goes to the LLM, no wake word needed
             words = self.listen()
             if words:
                 self.hear(words)
 
             # TODO: Implement timeout to turn back to idle
 
-        # Fixed lines below are only said when the LLM didn't (no key, OpenAI failed, empty reply)
-        if self.state == 'Ask_Mood':
-            if not llm_spoke:
-                self.speak(words='Hello, could I ask you what your mood currently is?')
+        # Ask_Mood and Diagnosis are tasks: with the LLM they last until it picks another state.
+        # Without it (no key, OpenAI failed, empty reply) nothing would end them, so on entering
+        # one say the fixed lines and go straight back to Active
+        just_entered = self.state != self.prev_state
+        if self.state == 'Ask_Mood' and just_entered:
             self.get_mood_from_camera()
             self.get_mood_from_user()
-            self.state = 'Active'   # the answer is heard in Active and goes to the LLM
-        elif self.state == 'Diagnosis':
+            if not llm_spoke:
+                self.speak(words='Hello, could I ask you what your mood currently is?')
+                self.state = 'Active'
+        elif self.state == 'Diagnosis' and just_entered:
             if self.fused_bpm:
                 self.heartrate = round(self.fused_bpm)
             if not llm_spoke:
@@ -692,8 +701,9 @@ class HealthBot(Node):
                     self.speak(words=f'Your heart rate is about {self.heartrate} beats per minute')
                 else:
                     self.speak(words="I can't read your heart rate right now")
-            self.state = 'Active'
+                self.state = 'Active'
 
+        self.prev_state = self.state
         if self.state != self.face_for:
             self.show_face()
 
