@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Sleep — Always changes into Idle.
-
-Navi/Baymax needs a button press to wake up.
-
-Idle  — Listening
+"""Idle  — Listening (the state Baymax starts in)
 
 No action. Listening.
-If no one for more than 30 minutes, then it will sleep
-If it senses some stimulus (from our sensors), it will go into active
+Goes into active on the wake word ("Navi/Baymax"), or when someone arrives:
+in front of the radar (mmWave presence) or a face on the camera, after nobody
+was seen for AWAY_SEC
+“Navi/Baymax, Shutdown” in any state comes back here
 
 Active — Listening/Seeing/Waiting
 
@@ -24,7 +22,7 @@ Talking
 on “Navi/Baymax, Id like to talk…”
 end on “Navi/Baymax, Shutdown”
 
-Go back to active
+Go back to idle
 
 Diagnosis — on “Navi/Baymax, check my vitals.”
 
@@ -83,8 +81,8 @@ FACE_EXPRESSION_TOPIC = '/face/expression'    # to face_node (std_msgs/String)
 # --- Paths/Ports ---
 
 # --- Constants ---
-TIMEOUT_UNTIL_SLEEP = 30*60  # 30 minutes
 MAX_AGE = 3.0                # seconds before a sensor reading counts as stale
+AWAY_SEC = 5.0               # someone seen after nobody for this long = they arrived (wakes Idle)
 
 # --- Heart-rate fusion (see fuse_heart_rate) ---
 # How many BPM each sensor is typically off: rough guesses, replace with measured errors
@@ -99,7 +97,6 @@ KF_RESET_SEC = 10.0          # no reading accepted for this long -> start over f
 
 # FSM state -> (face state, expression or None) shown on the LCD; expressions only show in idle
 FACES = {
-    'Sleep': ('sleep', None),
     'Idle': ('idle', 'neutral'),
     'Active': ('idle', 'attentive'),
     'Ask_Mood': ('notify', None),
@@ -130,9 +127,9 @@ COMMANDS = {
     'check my vitals': 'Diagnosis',
     'diagnose me': 'Diagnosis',
     'like to talk': 'Talking',
-    'shutdown': 'Active',
-    'shut down': 'Active',  # this ends the talking stage
-    'terminate': 'Done'
+    'shutdown': 'Idle',
+    'shut down': 'Idle',  # back to idle from any state, this also ends the talking stage
+    'terminate': 'Idle'
 }
 
 # --- Avoid these words ---
@@ -167,7 +164,7 @@ class HealthBot(Node):
         super().__init__('HealthBot')
 
         self.is_startup = True      # On startup
-        self.state = 'Active'       # For debugging 'active';
+        self.state = 'Idle'
 
         self.heartrate = -1         # Represents no heartrate yet logged
 
@@ -210,6 +207,7 @@ class HealthBot(Node):
         self.face_state_pub = self.create_publisher(String, FACE_STATE_TOPIC, 10)
         self.face_expression_pub = self.create_publisher(String, FACE_EXPRESSION_TOPIC, 10)
         self.face_for = None        # FSM state the face was last set for
+        self.last_seen = 0.0        # time.time() someone was last in front of the radar or camera
 
         # Fused heart rate, once a second (see fuse_heart_rate)
         self.kf_x = None            # Kalman estimate of the heart rate (BPM), None = not started
@@ -290,11 +288,16 @@ class HealthBot(Node):
                     print(f'Heard ({time.monotonic() - start:.1f} s): {text}')
                     self.heard.put(text)
 
+    def has_wake_word(self, words: str) -> bool:
+        """Whether a sentence contains a wake word (see WAKE_WORDS)."""
+        words = words.lower()
+        return any(wake in words for wake in WAKE_WORDS)
+
     def command(self, words: str) -> str:
         """Return the state a voice command asks for, or '' (see WAKE_WORDS and COMMANDS)."""
         words = words.lower()  # Ensure uniformity
         # TODO: In the future we look into a uniformity for spacing/punctuation too
-        if any(wake in words for wake in WAKE_WORDS):
+        if self.has_wake_word(words):
             for phrase, state in COMMANDS.items():
                 if phrase in words:
                     return state
@@ -319,17 +322,14 @@ class HealthBot(Node):
             audio = np.clip(audio * SPEAKER_VOLUME, -32768, 32767).astype(np.int16)
             self.speaker_pub.publish(Int16MultiArray(data=array.array('h', audio.tobytes())))
 
-    def get_button(self) -> bool:
-        """Connect to the hardware to listen for ON/OFF switch data."""
-        return True
-
     def get_heartrate_from_mmwave(self) -> float:
         """Latest heart rate from mmwave_node, or 0 if none in the last MAX_AGE s."""
         return self.fresh(MMWAVE_HR_TOPIC, 0)
 
-    def get_presence_from_mmwave(self) -> bool:
-        """Whether mmwave_node sees someone, False if no reading in the last MAX_AGE s."""
-        return self.fresh(MMWAVE_PRESENCE_TOPIC, False)
+    def someone_here(self) -> bool:
+        """Whether the mmWave senses someone or the camera sees a face (not logged: runs every tick)."""
+        mood = self.fresh(MOOD_TOPIC, '', log=False)
+        return bool(self.fresh(MMWAVE_PRESENCE_TOPIC, False, log=False)) or mood not in ('', 'away')
 
     def get_heartrate_from_rppg(self) -> float:
         """Latest heart rate from rppg_node (camera), or 0 if none in the last MAX_AGE s."""
@@ -428,27 +428,26 @@ class HealthBot(Node):
         Run one step of the main state machine (called every 0.1 s).
 
         States:
-            Sleep: Until the button is turn on, the machine is asleep
-            Idle: If the robot senses a human nearby, it will turn on
+            Idle: Wakes up on the wake word, or when someone arrives (mmWave presence or a face)
             Active: It begins sensing and logging data
             Ask_Mood: Ask the user for their mood
             Talking: Talk to the user
             Diagnosis: Diagnose the user
-            Done: Finish the run
         """
-        if self.state == 'Sleep':
-            if self.get_button():
-                self.state = 'Idle'
+        # Someone "arrives" when seen after nobody for AWAY_SEC. Tracked in every state, so after
+        # "Baymax, shut down" Idle doesn't wake again until they leave and come back
+        arrived = False
+        if self.someone_here():
+            arrived = time.time() - self.last_seen > AWAY_SEC
+            self.last_seen = time.time()
 
         if self.state == 'Idle':
-            # begin
-            if (self.get_presence_from_mmwave() or
-                    self.get_heartrate_from_mmwave() != 0 or
-                    self.get_heartrate_from_ppg() != 0 or
-                    self.get_heartrate_from_rppg() != 0 or
-                    self.get_mood_from_camera() != '' or
-                    self.get_mood_from_user() != ''):
-                self.state = 'Active'
+            # "Baymax, check my vitals" wakes straight into that state; "Baymax" alone into Active
+            words = self.listen()
+            if self.has_wake_word(words):
+                self.state = self.command(words) or 'Active'
+            elif arrived:
+                self.state = 'Active'  # someone came in front of the radar or camera
 
         if self.state == 'Active':
             # On first startup, ask for the mood
@@ -463,7 +462,7 @@ class HealthBot(Node):
             # Be Ready to change states ("Baymax, check my vitals", ...)
             self.state = self.command(words) or self.state
 
-            # TODO: Implement timeout to turn to idle then sleep later
+            # TODO: Implement timeout to turn back to idle
 
         if self.state == 'Ask_Mood':
             self.speak(words='Hello, could I ask you what your mood currently is?')
@@ -472,8 +471,8 @@ class HealthBot(Node):
             self.state = 'Active'
         elif self.state == 'Talking':
             # Sentences are printed as they're heard; "Baymax, shutdown" ends the talk
-            if self.command(self.listen()) == 'Active':
-                self.state = 'Active'
+            if self.command(self.listen()) == 'Idle':
+                self.state = 'Idle'
         elif self.state == 'Diagnosis':
             self.speak(words="""This is a college student project.
                                 Biometric data and insights are inaccurate.
@@ -485,27 +484,9 @@ class HealthBot(Node):
             self.get_heartrate_from_rppg()
             self.speak(words=f'Your heart rate is {self.heartrate}')
             self.state = 'Active'
-        elif self.state == 'Done':
-            self.finish()
-            return
 
         if self.state != self.face_for:
             self.show_face()
-
-    def finish(self):
-        """
-        Stop the robot, write the log to CSV, and end the program.
-
-        The log is saved as run_YYYYMMDD_HHMMSS.csv in the current working
-        directory.
-
-        Raises:
-            SystemExit: Stop rclpy.spin in main (this always occurs)
-        """
-        name = time.strftime('run_%Y%m%d_%H%M%S.csv')
-
-        self.get_logger().info(f'saved {name}')
-        raise SystemExit  # ends the program
 
 
 def main():
