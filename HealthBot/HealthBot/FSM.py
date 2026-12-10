@@ -79,7 +79,7 @@ FACES = {
 SAMPLE_RATE = 16000
 FRAME_DURATION_MS = 30
 FRAME_SIZE = int(SAMPLE_RATE * FRAME_DURATION_MS / 1000)
-VAD_MODE = 3
+VAD_MODE = 3 # strict VAD mode, ignores most background chatter and noise
 SILENCE_LIMIT_SEC = 0.5     # pause that ends a sentence
 MIN_SPEECH_SEC = 0.1
 
@@ -236,18 +236,15 @@ class HealthBot(Node):
 
         self.is_startup = True      # On startup
 
-        # Current state, published on every change (see the state setter); transient local:
-        # a subscriber that starts later still gets the latest one
+        # publish the current FSM state for debugging
         self.state_pub = self.create_publisher(
             String, FSM_STATE_TOPIC, QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-        self.state = 'Idle'
+        self.state = 'Idle' # starts out in Idle
 
-        self.heartrate = -1         # Represents no heartrate yet logged
+        self.heartrate = -1         # no heartrate yet logged
 
         # Setting up Voice models
-        # Moonshine Tiny Streaming: ~0.04 s after you stop talking on an idle Pi, but less accurate
-        # than SMALL_STREAMING (~0.7 s). Whisper base.en was ~2.7 s.
-        # Loads from ~/.cache/moonshine_voice; downloads only if the model is missing there.
+        # Moonshine Tiny Streaming
         path, arch = get_model_for_language('en', ModelArch.TINY_STREAMING)
         self.transcriber = Transcriber(model_path=path, model_arch=arch)
 
@@ -352,6 +349,8 @@ class HealthBot(Node):
         Streams 30 ms frames into Moonshine while someone talks, so it transcribes as
         they speak. Once they pause for SILENCE_LIMIT_SEC, the sentence's text is
         queued for listen().
+
+        it won't listen to baymax's own voice at the esp32 level, all microphone reading gets set to 0 when speaker is talking
         """
         vad = webrtcvad.Vad(VAD_MODE)
         stream = None  # Moonshine stream of the sentence being spoken
@@ -671,8 +670,6 @@ class HealthBot(Node):
             words = self.listen()
             if words:
                 self.hear(words)
-
-            # TODO: Implement timeout to turn back to idle
 
         # Ask_Mood and Diagnosis are tasks: with the LLM they last until it picks another state.
         # Without it (no key, OpenAI failed, empty reply) nothing would end them, so on entering
