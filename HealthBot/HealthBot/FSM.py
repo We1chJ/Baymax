@@ -250,6 +250,7 @@ def ask_openai(key: str, instructions: str, messages: list, run_tool=None) -> di
             'instructions': instructions,
             'input': items,
             'reasoning': {'effort': 'none'},   # no thinking time: fastest reply
+            'service_tier': 'fast',            # Fast mode: up to 2.5x faster, 2x the price (docs)
             'max_output_tokens': 300,
             'store': False,                    # don't keep the conversation on OpenAI's side
             'text': {'format': {'type': 'json_schema', 'name': 'baymax_turn',
@@ -597,16 +598,18 @@ class HealthBot(Node):
             self.llm_out.put((text, next_state, reply))
 
     def speak_loop(self):
-        """Background thread: Piper text -> 16 kHz audio -> SPEAKER_TOPIC, one sentence at a time."""
+        """Background thread: Piper text -> 16 kHz audio -> SPEAKER_TOPIC, one sentence at a time.
+
+        Piper makes the audio one sentence at a time; each is sent as soon as it is ready, so the
+        first sentence plays while the rest are still being made (the esp32 node queues them in order).
+        """
         while True:
             words = self.to_say.get()
-            chunks = list(self.voice.synthesize(words))
-            if not chunks:
-                continue
-            audio = np.concatenate([c.audio_int16_array for c in chunks]).astype(np.float32)
-            audio = resample_poly(audio, SAMPLE_RATE, chunks[0].sample_rate)  # Piper is 22.05 kHz
-            audio = np.clip(audio * SPEAKER_VOLUME, -32768, 32767).astype(np.int16)
-            self.speaker_pub.publish(Int16MultiArray(data=array.array('h', audio.tobytes())))
+            for chunk in self.voice.synthesize(words):
+                audio = chunk.audio_int16_array.astype(np.float32)
+                audio = resample_poly(audio, SAMPLE_RATE, chunk.sample_rate)  # Piper is 22.05 kHz
+                audio = np.clip(audio * SPEAKER_VOLUME, -32768, 32767).astype(np.int16)
+                self.speaker_pub.publish(Int16MultiArray(data=array.array('h', audio.tobytes())))
 
     def get_heartrate_from_mmwave(self) -> float:
         """Latest heart rate from mmwave_node, or 0 if none in the last MAX_AGE s."""
