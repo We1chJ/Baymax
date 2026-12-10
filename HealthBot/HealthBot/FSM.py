@@ -62,12 +62,11 @@ HR_RANGE = (40, 180)         # BPM outside this is a bad reading
 OUTLIER_BPM = 15             # with 3 readings, drop any this far from the middle one
 MMWAVE_RANGE_CM = (40, 150)  # mmWave heart rate is only trusted at this distance (cm)
 # Method 2, 1-D Kalman filter (R = sigma^2 from HR_SIGMA)
-KF_Q = 1.0                   # processing noise per second, BPM^2 per second the heart rate may drift: bigger = follows faster, noisier
+KF_Q = 1.0                   # processing noise per second, P grows by Q every second, drift amount
 KF_GATE = 3.0                # reject a reading more than this many sigma from the estimate
-KF_RESET_SEC = 10.0          # no reading accepted for this long -> start over from the next one
+KF_RESET_SEC = 10.0          # no reading accepted for this long -> start over from the next one. One patient's hr data won't stay and affect next patient's data
 
-# FSM state -> facial expression shown on the LCD, one of: neutral, attentive, surprised, excited,
-# happy, laughing, angry, sad, scared, suspicious, confused, curious, proud, shy, unimpressed, sleepy
+# FSM state matching face expression
 FACES = {
     'Idle': 'sleepy',          # half-closed, drowsy eyes: waiting for someone
     'Active': 'attentive',     # eyes open, looking at you: listening
@@ -83,19 +82,20 @@ FRAME_SIZE = int(SAMPLE_RATE * FRAME_DURATION_MS / 1000)
 VAD_MODE = 3
 SILENCE_LIMIT_SEC = 0.5     # pause that ends a sentence
 MIN_SPEECH_SEC = 0.1
+
+# uses piper for tts
 VOICE_PATH = os.path.join(os.path.dirname(os.path.realpath(__file__)),
-                          'test_tts', 'en_US-lessac-medium.onnx')  # Piper voice for speak()
+                          'test_tts', 'en_US-lessac-medium.onnx') 
+
 SPEAKER_VOLUME = 1.0        # gain on speak() audio: 0.5 = half the amplitude
 
 # --- Voice commands: a waking word plus a phrase ---
-WAKE_WORDS = ['baymax', 'bay max', 'navi', 'navy', 'babymax',  # Whisper often writes Navi as "Navy"
-              # how Moonshine hears "Baymax" (tested on the Pi)
+# fallback for no ai tool calling
+# many lightweight fast models can't pick up baymax super well
+WAKE_WORDS = ['baymax', 'bay max', 'babymax', 
               'bmax', 'b max', 'vmax', 'v max', 'bamax', 'bmx', 'the max', 'the next', 'in x']
-
-# Keyword commands: "Baymax, shut down" always (instant, offline); the rest only when
-# there's no OpenAI key or OpenAI fails (otherwise the LLM picks the state)
 COMMANDS = {
-    'log my mood': 'Ask_Mood',
+    'mood': 'Ask_Mood',
     'check my vitals': 'Diagnosis',
     'diagnose me': 'Diagnosis',
     'like to talk': 'Talking',
@@ -105,7 +105,7 @@ COMMANDS = {
 }
 
 # --- LLM (OpenAI Responses API): writes replies and picks the next state (see llm_loop) ---
-ENV_PATH = os.path.expanduser('~/Baymax/.env')  # OPENAI_API_KEY=... (gitignored), if not in the environment
+ENV_PATH = os.path.expanduser('~/Baymax/.env')
 LLM_URL = 'https://api.openai.com/v1/responses'
 LLM_MODEL = 'gpt-6-luna'     # OpenAI's efficient model for focused tasks (docs, Dec 2026)
 LLM_TIMEOUT_SEC = 10.0       # give up (and use keyword commands) after this long
@@ -137,11 +137,11 @@ state they now want) once it is done.
   up to three sentences here. If there is no reading, tell them exactly what to fix based on the sensor
   status below (put a fingertip on the sensor, step closer or back to about 1 to 1.5 meters, face the
   camera, hold still) and to ask again in about ten seconds; stay in Diagnosis while they try. If there
-  is a reading, you can briefly mention that facing the camera and keeping a fingertip on the sensor
+  is a reading, report it out, and then you can briefly mention that facing the camera and keeping a fingertip on the sensor
   keeps it accurate.
   It is done once you have told them a reading and answered their questions about it, or they give up.
 - Ask_Mood: they want their mood checked or logged, e.g. "check my mood", "what's my emotion", "how do
-  I look" ("motion" is often a mishearing of "emotion"). If the camera has a mood below, tell them what
+  I look". If the camera has a mood below, tell them what
   it reads and ask if that is how they feel. If it is unknown, say the camera can't see their face, ask
   them to face it and ask again, and ask how they are feeling. It is done once they have told you how
   they feel and you have acknowledged it, or they don't want to say.
@@ -151,7 +151,7 @@ state they now want) once it is done.
 - Active: no task is going on.
 
 Never diagnose or give medical advice beyond general wellbeing tips; suggest seeing a doctor for
-health concerns. Only tell them the fused heart rate below, never a single sensor's number, and never
+health concerns if they ask for any. Only tell them the fused heart rate below, never a single sensor's number, and never
 estimate or invent one. The sensor status is only for helping
 them get a reading.
 
@@ -160,11 +160,6 @@ Current state: {state}
 Latest heart rate (fused from the sensors): {heart_rate}
 Sensor status: {sensors}
 Mood seen by the camera: {mood}"""
-
-# --- Avoid these words ---
-AVOID_WORDS = ['Thank You.', 'Thanks for watching!', 'Thank you.', 'Cough',
-               '.', 'You']
-MOODS = []
 
 
 def load_openai_key() -> str:
@@ -387,7 +382,7 @@ class HealthBot(Node):
                 stream = None
                 text = ' '.join(lines.lines).strip()
                 if ((frames - quiet) * FRAME_DURATION_MS / 1000 >= MIN_SPEECH_SEC
-                        and text and text not in AVOID_WORDS):
+                        and text):
                     print(f'Heard ({time.monotonic() - start:.1f} s): {text}')
                     self.heard.put(text)
 
