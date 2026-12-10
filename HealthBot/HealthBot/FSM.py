@@ -157,26 +157,6 @@ LLM_SCHEMA = {               # the LLM must answer in exactly this shape
     'required': ['next_state', 'reply'],
     'additionalProperties': False,
 }
-LLM_TOOL_CALLS = 2           # most tool calls the LLM may make while answering one sentence
-HR_WAIT_SEC = (3, 20)        # wait_for_heart_rate waits at least / at most this long
-LLM_TOOLS = [{               # the LLM asks for these; the robot runs them (see run_llm_tool)
-    'type': 'function',
-    'name': 'wait_for_heart_rate',
-    'description': 'Say something aloud, then wait for the sensors to measure a heart rate. Returns as '
-                   'soon as there is a reading, or after `seconds`, with the heart rate (or "no reading") '
-                   'and what each sensor sees now.',
-    'parameters': {
-        'type': 'object',
-        'properties': {
-            'say_first': {'type': 'string', 'description': 'Spoken before waiting, e.g. how to get into '
-                                                           'position and to hold still.'},
-            'seconds': {'type': 'integer', 'description': 'Longest wait, 3 to 20 seconds.'},
-        },
-        'required': ['say_first', 'seconds'],
-        'additionalProperties': False,
-    },
-    'strict': True,
-}]
 LLM_INSTRUCTIONS = """You are Baymax, a friendly health companion robot made as a college student project.
 Your reply is spoken aloud, so use one or two short, plain sentences: no lists, markdown or emoji.
 What you hear comes from speech-to-text and may contain mistakes: answer what the person most likely meant.
@@ -191,12 +171,11 @@ Pick next_state. Diagnosis, Ask_Mood and Talking are tasks: the robot stays in o
 another state, so keep the current task's state while it is still going on, and pick Active (or the
 state they now want) once it is done.
 - Diagnosis: they want their vitals or heart rate checked. Say their heart rate from below. You may use
-  up to three sentences here. If there is no reading yet, call wait_for_heart_rate: in say_first, tell
-  them exactly what to fix based on the sensor status below (put a fingertip on the sensor, step closer
-  or back to about 1 to 1.5 meters, face the camera, hold still), and wait about 15 seconds. Then tell
-  them the heart rate it returns. If there is still no reading, say what is still missing from its sensor
-  status and ask them to try again; stay in Diagnosis while they try. If there is a reading, you can
-  briefly mention that facing the camera and keeping a fingertip on the sensor keeps it accurate.
+  up to three sentences here. If there is no reading, tell them exactly what to fix based on the sensor
+  status below (put a fingertip on the sensor, step closer or back to about 1 to 1.5 meters, face the
+  camera, hold still) and to ask again in about ten seconds; stay in Diagnosis while they try. If there
+  is a reading, you can briefly mention that facing the camera and keeping a fingertip on the sensor
+  keeps it accurate.
   It is done once you have told them a reading and answered their questions about it, or they give up.
 - Ask_Mood: they want to log their mood. Ask how they are feeling. It is done once they have told you
   how they feel and you have acknowledged it, or they don't want to say.
@@ -206,8 +185,8 @@ state they now want) once it is done.
 - Active: no task is going on.
 
 Never diagnose or give medical advice beyond general wellbeing tips; suggest seeing a doctor for
-health concerns. Only tell them the fused heart rate (below, or newer from wait_for_heart_rate), never
-a single sensor's number, and never estimate or invent one. The sensor status is only for helping
+health concerns. Only tell them the fused heart rate below, never a single sensor's number, and never
+estimate or invent one. The sensor status is only for helping
 them get a reading.
 
 First conversation since the robot started: {first_time}
@@ -234,63 +213,39 @@ def load_openai_key() -> str:
     return key
 
 
-def ask_openai(key: str, instructions: str, messages: list, run_tool=None) -> dict:
+def ask_openai(key: str, instructions: str, messages: list) -> dict:
     """
-    Ask the OpenAI Responses API; return its answer as {'next_state', 'reply'}.
+    One request to the OpenAI Responses API; return its answer as {'next_state', 'reply'}.
 
-    messages are {'role': 'user' or 'assistant', 'content': text}, oldest first. With
-    run_tool(name, args) -> str, the LLM may call LLM_TOOLS first (up to LLM_TOOL_CALLS
-    times): each call is run here and its result sent back for the final answer. Raises on
+    messages are {'role': 'user' or 'assistant', 'content': text}, oldest first. Raises on
     network errors, timeouts, HTTP errors or a refusal, so the caller can fall back.
     """
-    items = list(messages)
-    for calls_made in range(LLM_TOOL_CALLS + 1):
-        body = {
-            'model': LLM_MODEL,
-            'instructions': instructions,
-            'input': items,
-            'reasoning': {'effort': 'none'},   # no thinking time: fastest reply
-            'service_tier': 'fast',            # Fast mode: up to 2.5x faster, 2x the price (docs)
-            'max_output_tokens': 300,
-            'store': False,                    # don't keep the conversation on OpenAI's side
-            'text': {'format': {'type': 'json_schema', 'name': 'baymax_turn',
-                                'strict': True, 'schema': LLM_SCHEMA}},
-        }
-        if run_tool:
-            body['tools'] = LLM_TOOLS
-            body['tool_choice'] = 'auto' if calls_made < LLM_TOOL_CALLS else 'none'  # last round: answer
-            body['include'] = ['reasoning.encrypted_content']  # lets reasoning items be sent back (store off)
-        data = post_openai(key, body)
-
-        calls = [item for item in data.get('output', []) if item.get('type') == 'function_call']
-        if calls and run_tool:
-            # send back everything it said (the calls, any reasoning), then each call's result
-            items += data['output']
-            for call in calls:
-                result = run_tool(call['name'], json.loads(call.get('arguments') or '{}'))
-                items.append({'type': 'function_call_output', 'call_id': call['call_id'], 'output': result})
-            continue
-
-        for item in data.get('output', []):
-            for part in item.get('content') or []:
-                if part.get('type') == 'output_text':
-                    return json.loads(part['text'])
-                if part.get('type') == 'refusal':
-                    raise RuntimeError(f'refused: {part.get("refusal")}')
-        raise RuntimeError(f'no answer (status {data.get("status")})')
-    raise RuntimeError('no answer after tool calls')
-
-
-def post_openai(key: str, body: dict) -> dict:
-    """POST one request body to the Responses API and return the parsed JSON response."""
+    body = {
+        'model': LLM_MODEL,
+        'instructions': instructions,
+        'input': messages,
+        'reasoning': {'effort': 'none'},   # no thinking time: fastest reply
+        'service_tier': 'fast',            # Fast mode: up to 2.5x faster, 2x the price (docs)
+        'max_output_tokens': 300,
+        'store': False,                    # don't keep the conversation on OpenAI's side
+        'text': {'format': {'type': 'json_schema', 'name': 'baymax_turn',
+                            'strict': True, 'schema': LLM_SCHEMA}},
+    }
     request = urllib.request.Request(
         LLM_URL, data=json.dumps(body).encode(),
         headers={'Authorization': f'Bearer {key}', 'Content-Type': 'application/json'})
     try:
         with urllib.request.urlopen(request, timeout=LLM_TIMEOUT_SEC) as response:
-            return json.load(response)
+            data = json.load(response)
     except urllib.error.HTTPError as e:  # bad key, no credit, bad request: OpenAI says why
         raise RuntimeError(f'HTTP {e.code}: {e.read()[:300].decode(errors="replace")}') from e
+    for item in data.get('output', []):
+        for part in item.get('content') or []:
+            if part.get('type') == 'output_text':
+                return json.loads(part['text'])
+            if part.get('type') == 'refusal':
+                raise RuntimeError(f'refused: {part.get("refusal")}')
+    raise RuntimeError(f'no answer (status {data.get("status")})')
 
 
 class LineCollector(TranscriptEventListener):
@@ -540,22 +495,6 @@ class HealthBot(Node):
                 f'camera: {reading(RPPG_HR_TOPIC)}, {face} (needs about 6 s of a steady face); '
                 f'radar: {reading(MMWAVE_HR_TOPIC)}, {where}')
 
-    def run_llm_tool(self, name: str, args: dict) -> str:
-        """Run a tool the LLM called (see LLM_TOOLS), on the llm_loop thread; return its result as JSON."""
-        if name != 'wait_for_heart_rate':
-            return json.dumps({'error': f'unknown tool {name}'})
-        self.speak(args.get('say_first', ''), record=False)
-        seconds = min(max(args.get('seconds', 15), HR_WAIT_SEC[0]), HR_WAIT_SEC[1])
-        start = time.time()
-        # the sensors keep measuring while it talks; stop early on a reading or "shut down"
-        while time.time() - start < seconds and not self.fused_bpm and self.state != 'Idle':
-            time.sleep(0.5)
-        return json.dumps({
-            'waited_seconds': round(time.time() - start),
-            'heart_rate': f'{self.fused_bpm:.0f} BPM' if self.fused_bpm else 'no reading',
-            'sensor_status': self.sensor_status(),
-        })
-
     def hear(self, words: str):
         """Act on a sentence heard while awake: the LLM answers it, unless it's "Baymax, shut down"."""
         if self.command(words) == 'Idle':
@@ -586,7 +525,7 @@ class HealthBot(Node):
             start = time.monotonic()
             try:
                 answer = ask_openai(self.llm_key, LLM_INSTRUCTIONS.format(**context),
-                                    history[-LLM_HISTORY:], run_tool=self.run_llm_tool)
+                                    history[-LLM_HISTORY:])
                 next_state, reply = answer['next_state'], answer['reply'].strip()
             except Exception as e:  # network, timeout, HTTP, refusal, bad JSON: fall back
                 self.get_logger().warn(f'OpenAI failed, using keyword commands: {e}')
