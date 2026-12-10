@@ -1,40 +1,5 @@
 #!/usr/bin/env python3
-"""Idle  — Listening (the state Baymax starts in)
-
-No action. Listening.
-Goes into active on the wake word ("Navi/Baymax"), or when someone arrives:
-in front of the radar (mmWave presence) or a face on the camera, after nobody
-was seen for AWAY_SEC
-“Navi/Baymax, Shutdown” in any state comes back here
-
-Active — Listening/Seeing/Waiting
-
-Begin by saying “hello i am navi…”
-Once awake, everything heard goes to the OpenAI LLM (no wake word needed), which
-writes the reply and picks the next state from a fixed list (see llm_loop); this
-code checks the pick and does the state's work. Without a key or internet, falls
-back to the keyword COMMANDS
-
-Ask_mood — on [Nav/Baymax, log my mood] or
-
-First time booting up Active since last
-A screen will flash on the display to ask the user
-what their mood score is from 1-10.
-
-Talking
-
-on “Navi/Baymax, Id like to talk…”
-end on “Navi/Baymax, Shutdown”
-
-Go back to idle
-
-Diagnosis — on “Navi/Baymax, check my vitals.”
-
-Navi/Baymax says “This is a college student project
-Biometric measurements and health insights may be inaccurate
-Always consult a doctor if you have health concerns.”
-Navi/Baymax will tell the user about their heart rate.
-"""
+# central FSM node
 import csv
 import json
 import math
@@ -86,15 +51,13 @@ MOOD_TOPIC = '/emotion/mood'                  # emotion_node (std_msgs/String)
 FACE_EXPRESSION_TOPIC = '/face/expression'    # to face_node (std_msgs/String)
 FSM_STATE_TOPIC = '/fsm/state'                # from this node (std_msgs/String), on every state change
 
-# --- Paths/Ports ---
-
 # --- Constants ---
-MAX_AGE = 3.0                # seconds before a sensor reading counts as stale
+MAX_AGE = 3.0                # seconds before a sensor reading counts as outdated
 AWAY_SEC = 5.0               # someone seen after nobody for this long = they arrived (wakes Idle)
 
 # --- Heart-rate fusion (see fuse_heart_rate) ---
-# How many BPM each sensor is typically off: rough guesses, replace with measured errors
-HR_SIGMA = {PPG_HR_TOPIC: 3.0, MMWAVE_HR_TOPIC: 7.0, RPPG_HR_TOPIC: 8.0}
+# How many BPM each sensor is typically off
+HR_SIGMA = {PPG_HR_TOPIC: 1.5, MMWAVE_HR_TOPIC: 6.0, RPPG_HR_TOPIC: 8.0}
 HR_RANGE = (40, 180)         # BPM outside this is a bad reading
 OUTLIER_BPM = 15             # with 3 readings, drop any this far from the middle one
 MMWAVE_RANGE_CM = (40, 150)  # mmWave heart rate is only trusted at this distance (cm)
