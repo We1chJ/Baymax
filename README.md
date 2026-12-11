@@ -1,64 +1,11 @@
 # Baymax
 
-**Things to talk about in the report**
-
-- Comparison of the speech-to-text models: Vosk, Whisper (large-v3, base / base.en), Moonshine Tiny Streaming vs Small Streaming. Compare speed vs accuracy on the Pi.
-  - Data for plots: `HealthBot/results/stt_benchmark_summary.csv` (one row per model) and `stt_benchmark_sentences.csv` (every sentence: transcript, latency, word errors, command detected). All tests 2026-12-08 on the Pi 5 CPU.
-  - Setup: ESP32 mic → 16 kHz over USB → FSM. webrtcvad (mode 3, 30 ms frames) ends a sentence after 0.5 s of silence. Latency = time from the end of that silence to the text.
-  - Test clip `stt_test.wav`: one speaker, 4 commands ("Baymax, check my vitals / log my mood / I'd like to talk / shutdown", 15 words) plus 2 noise segments. Word accuracy = 1 − word edit distance / 15. Commands = how many of the 4 `FSM.command()` maps to the right state.
-  - Round 1, Whisper sizes (faster-whisper, int8, beam 5, Pi idle): `base.en` + `initial_prompt="Baymax."` was best at 86.7%. small.en 53.3%, tiny.en 40.0%, base and base.en without the prompt 33.3%, distil-small.en 20.0%. A bigger model wasn't better here (small.en < base.en) and was ~3.6× slower (62.9 s vs 17.3 s for the 6 segments).
-  - The "Baymax." prompt is what fixes the name. Without it Whisper wrote "VMAX", "pre-max", "He maxed".
-  - Rejected: the whole command list as the prompt. It scored 100% only because the answers were in the prompt, it heard commands in plain noise, and one run hung for ~63 s.
-  - Why Whisper is slow: it always encodes a 30 s window, even for a 1 s command, so base.en costs ~2.5 s per sentence no matter how short (0.5 s noise segments still took 2.5 s). Faster decoding (beam 1, no timestamps) only trims the rest:
-    - base.en: 2.73 s avg (max 3.03 s), 80% accuracy.
-    - tiny.en: 2.59 s avg but 6.7% accuracy; it repeated itself on one sentence (8.36 s, "Check my v-max" ×3).
-  - Round 2, Moonshine (`moonshine-voice` 0.1.6, Pi idle, audio fed in real time like the mic):
-
-    | Model | Avg latency | Max | Word accuracy | Commands |
-    |---|---|---|---|---|
-    | Tiny Streaming | 0.04 s | 0.11 s | 33.3% | 2/4 |
-    | Small Streaming | 0.67 s | 1.41 s | 53.3% | 4/4 |
-    | Medium Streaming | 0.85 s | 2.06 s | 46.7% | 2/4 |
-    | Tiny (non-streaming) | 0.14 s | 0.48 s | 33.3% | 1/4 |
-    | Base (non-streaming) | 0.53 s | 1.19 s | 26.7% | 1/4 |
-
-    There is no Base Streaming model for English.
-  - Why Moonshine is faster: its encoder only processes the audio it gets, and the streaming models transcribe while you talk, so little is left to do after the silence.
-  - Moonshine has no prompt, so it rarely spells "Baymax" right ("Bmax", "Vmax", "In X", "The next", "The Max", "BMX", "Bamax"). Fix: those spellings were added to `WAKE_WORDS` in FSM.py.
-    - Caveat: the list was built from this same clip, so the command scores are optimistic.
-    - Risk: everyday words like "the next" plus a command phrase could trigger a command.
-  - Live on the robot (full launch, all nodes sharing the CPU, free conversation):
-    - Small Streaming: 1.32 s avg (0.0–1.9 s, 10 sentences). The other nodes roughly double its idle time.
-    - Tiny Streaming: 0.39 s avg (0.0–1.7 s, 12 sentences).
-    - By eye, both got conversational sentences right ("My name's Jack.", "I'm not really happy, to be honest.").
-    - Tiny heard the name as "Baymax.", "I'll be max." and "Happy Mics.".
-    - Long sentences get split at 0.5 s pauses.
-  - Current choice: Moonshine Tiny Streaming (FSM.py). Path: Whisper base (start) → base.en + prompt (most accurate, ~2.7 s, felt slow) → Moonshine Small Streaming → Tiny Streaming (fastest).
-  - What's left of the delay: the fixed 0.5 s silence wait, which decides when a sentence has ended. Shorter is faster but cuts off mid-sentence pauses. Ideas, not tried:
-    - 0.3 s silence;
-    - act on Moonshine's in-progress text for commands;
-    - pause rPPG/emotion while someone talks.
-  - Not tested:
-    - Vosk: fast and streaming, and can be limited to a command list, but weaker on free speech.
-    - Whisper large-v3: too big for the Pi 5 CPU per Moonshine's table.
-    - whisper.cpp.
-    - Parakeet TDT 0.11B via sherpa-onnx: 4.2% WER and RTF 0.12 on a Pi CM5, but 1.2 GB RAM (third-party blog).
-  - Moonshine's own Pi 5 numbers (vendor, not independent): Tiny Streaming 237 ms, Small Streaming 527 ms, Medium Streaming 802 ms, vs Whisper Tiny 5863 ms and Whisper Small 10397 ms.
-  - Limits: one speaker, one 15-word clip, one run per model. Round 1 timed only the total per model, and its first sentence included model warm-up, so it has no per-sentence latency.
-  - Side notes:
-    - Speech was clipping at the mic (peak −0.2 dBFS) before; now −5 to −15 dBFS.
-    - The Pi's internet was ~18 KB/s, so `pip` and model downloads failed. The Moonshine wheel and models (614 MB) were downloaded on the Mac and copied over.
-- Comparison of the heart-rate sensor fusion algorithms: Method 1 (confidence-weighted fusion) vs Method 2 (1-D Kalman filter).
-
-plug in the power for tpsekaer into the wall constant power supply. Battery bank will go idle and not supply enough current after a while
-
-HealthBot: a Raspberry Pi 5 robot that reads heart rate (fingertip PPG, camera
-rPPG, 60 GHz mmWave), mood and voice, and shows an animated face on a 3.5" LCD. The face engine is a
-Python port of [bloub](https://github.com/jeremy-prt/bloub) (MIT, see `LICENSE-bloub`).
+All the important code is in the [HealthBot/](HealthBot/) directory (the ROS package: nodes in
+`HealthBot/HealthBot/`, launch file in `HealthBot/launch/`).
 
 ## Handy commands
 
-Run these on the Pi (`ssh baymax@192.168.17.1`). Every new terminal needs the two
+Run these on the Pi (`ssh baymax@<pi-ip>`). Every new terminal needs the two
 `source` lines first.
 
 ```bash
@@ -94,20 +41,153 @@ ros2 run web_video_server web_video_server
 With `web_video_server` running, open these on the computer:
 
 ```
-http://192.168.17.1:8080/stream?topic=/camera/image_raw&qos_profile=sensor_data
-http://192.168.17.1:8080/stream?topic=/camera/face&qos_profile=sensor_data
+http://<pi-ip>:8080/stream?topic=/camera/image_raw&qos_profile=sensor_data
+http://<pi-ip>:8080/stream?topic=/camera/face&qos_profile=sensor_data
 ```
+
+**Replace `<pi-ip>` with your Pi's IP address.** The LCD shows the IP at boot,
+or run `hostname -I` on the Pi.
 
 If `ros2 bag record` rejects `-x`, your ROS version may call it `--exclude-regex`;
 check `ros2 bag record -h`.
 
-## Setup
+## How to connect
 
-1. Power up the Pi and connect it to Olin Robotics
-2. On the computer, connect to Olin Robotics
-3. Run `ssh baymax@192.168.17.1` (don't use `.local`, multicast doesn't work there)
+### Physical wiring (do these steps in this exact order)
 
-### Face and IP address on the LCD (one time)
+Follow these steps in this exact order. If you skip or reorder them, things can fail
+in ways that are hard to trace.
+
+1. **Power the Pi.** Connect the Raspberry Pi's USB-C port to a power source.
+   Anything that gives steady power to the Pi alone is enough (mobile power banks
+   work). The Pi only powers the sensors, not anything that makes sound; the
+   speaker gets its power through the ESP32 side.
+
+2. **Connect the mmWave sensor to the Pi.** Run a cable from the USB-C port on the
+   mmWave's Seeed XIAO board to one of the Pi's USB-A ports. Use the XIAO's own
+   port, since that one carries both data and power. **Use a data cable, not a
+   charge-only cable.**
+
+3. **Power the speaker.** Plug the speaker's power cable into a power supply that
+   gives steady power and enough of it. 5 V 3 A has been tested and works well.
+   - **Don't use a mobile power bank here.** Most power banks go into idle mode
+     after a few seconds without a large current draw. The speaker then can't play
+     loud or clear sound, and the ESP32 has no good way to draw extra current to
+     keep the power bank awake.
+   - What works: a wall outlet, for example through an Apple power brick.
+   - **How to check:** when the HealthBot nodes start on the Pi, the speaker plays
+     a beep. If the beep isn't clear and sharp, something is wrong with the
+     speaker's power.
+
+4. **Connect the ESP32 to the Pi.** Run a cable from the ESP32's USB-C port to one
+   of the Pi's USB-A ports. **Use a data cable:** this one cable carries the data
+   between the Pi and the ESP32 and also powers the ESP32. The ESP32 alone draws
+   little power (unlike the speaker), so the Pi's USB-A port is enough.
+   - **Use the left USB-C port on the ESP32, the one labeled COM.** That's the port
+     the Pi recognizes for sending data.
+   - If you use the wrong port, the log shows this warning when the nodes start:
+     `cannot open /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_1C:DB:D4:78:62:64-if00`
+
+### Software setup
+
+1. Power up the Pi and connect it to the Olin Robotics Wi-Fi.
+2. On the computer, connect to Olin Robotics too.
+3. **Check the Pi's IP address on its LCD.** A little while after the Pi boots,
+   the LCD shows the IP address it's on. **Check it every time**: the router can
+   give the Pi a different address after each boot. (On a brand-new Pi the LCD
+   doesn't show the IP until [Setup from scratch](#setup-from-scratch) is done;
+   until then, plug a keyboard into the Pi and run `hostname -I`.)
+4. Run `ssh baymax@<pi-ip>`, replacing `<pi-ip>` with the IP from the LCD. Don't
+   use `.local`, because multicast doesn't work on that network. Use the same IP
+   everywhere else this README shows `<pi-ip>`, such as the stream URLs.
+   If it asks for a password, the password is `baymax`.
+5. On the Pi, pull the latest code, build it, and source it:
+
+   ```bash
+   cd ~/Baymax
+   git pull
+   source /opt/ros/jazzy/setup.bash
+   colcon build --packages-select HealthBot --symlink-install
+   source ~/Baymax/install/setup.bash
+   ```
+
+6. Run the launch file, which starts everything (Ctrl+C stops it all):
+
+   ```bash
+   ros2 launch HealthBot healthbot.launch.py
+   ```
+
+   Or run anything else from [Handy commands](#handy-commands), such as a single
+   node with `ros2 run HealthBot <node>`.
+
+## Setup from scratch
+
+Setup for a brand-new Raspberry Pi. A Pi that's already set up doesn't
+need any of this; just follow [How to connect](#how-to-connect).
+
+### Flash the SD card
+
+In Raspberry Pi Imager pick Device **Raspberry Pi 5**, then OS **Other general-purpose
+OS → Ubuntu → Ubuntu Server 24.04 LTS (64-bit)**. Not Desktop, not a newer Ubuntu,
+not Raspberry Pi OS: ROS 2 Jazzy only has packages for Ubuntu 24.04. In Edit
+settings set hostname `baymax`, user `baymax`, the Olin Robotics Wi-Fi (country US),
+and turn SSH on.
+
+### First boot and apt sources
+
+```bash
+# on the Mac, if you'd connected to an older install before (host key changed)
+ssh-keygen -R <pi-ip>
+
+# on the Pi: first boot runs automatic updates that lock apt; wait until this prints nothing
+pgrep -a unattended-upgr
+
+# the image only lists "noble"; without updates/backports, ROS installs fail with "held broken packages"
+sudo sed -i 's/^Suites: noble$/Suites: noble noble-updates noble-backports/' /etc/apt/sources.list.d/ubuntu.sources
+sudo apt update && sudo apt upgrade -y
+```
+
+### ROS 2 Jazzy
+
+```bash
+sudo apt install -y software-properties-common curl git
+sudo add-apt-repository -y universe
+ROS_APT_SOURCE_VERSION=$(curl -s https://api.github.com/repos/ros-infrastructure/ros-apt-source/releases/latest | grep -F tag_name | awk -F\" '{print $4}')
+curl -L -o /tmp/ros2-apt-source.deb "https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ROS_APT_SOURCE_VERSION}/ros2-apt-source_${ROS_APT_SOURCE_VERSION}.noble_all.deb"
+sudo dpkg -i /tmp/ros2-apt-source.deb
+sudo apt update
+sudo apt install -y ros-jazzy-ros-base ros-jazzy-cv-bridge python3-colcon-common-extensions
+```
+
+### Code and USB serial access
+
+```bash
+git clone https://github.com/We1chJ/Baymax.git ~/Baymax
+
+# let baymax open /dev/ttyACM* (mmWave and ESP32), then log out and back in
+sudo usermod -aG dialout baymax
+sudo apt install -y python3-serial
+
+# keep ModemManager from probing (and resetting) the ESP32 boards
+echo 'ATTRS{idVendor}=="303a", ENV{ID_MM_DEVICE_IGNORE}="1"' | sudo tee /etc/udev/rules.d/99-esp32-no-modemmanager.rules
+sudo udevadm control --reload-rules
+```
+
+Then build it as in [How to connect](#how-to-connect) step 5.
+
+### LCD screen
+
+The LCD (MPI3501, 3.5" SPI) only starts at boot, so plug it (and the camera) in with
+the Pi off.
+
+```bash
+echo 'dtoverlay=piscreen,speed=16000000' | sudo tee -a /boot/firmware/config.txt
+sudo apt install -y python3-pil python3-numpy   # the face runs on the system Python
+sudo reboot
+ls /dev/fb0                                     # after reboot: should exist
+```
+
+### Face and IP address on the LCD
 
 At boot the LCD shows the login screen with the Pi's IP address. The face only
 runs while `ros2 launch HealthBot healthbot.launch.py` is running; Ctrl+C stops it
@@ -130,28 +210,13 @@ printf '%s\n' 'IP: \4{wlan0}' | sudo tee -a /etc/issue
 The IP line is blank if Wi-Fi isn't connected yet; press Enter on a keyboard to
 redraw it.
 
-### OpenAI key (one time)
-
-FSM sends what it hears to OpenAI, which writes Baymax's replies and picks the next
-state. Without a key (or without internet) it falls back to the keyword commands.
-
-1. Create a key at https://platform.openai.com/api-keys (the account needs billing set up).
-2. Put it in `~/Baymax/.env` on the Pi. `.env` is in `.gitignore`, so it is never committed.
-
-```bash
-nano ~/Baymax/.env          # add one line:  OPENAI_API_KEY=sk-...   then Ctrl+O, Enter, Ctrl+X
-chmod 600 ~/Baymax/.env     # only the baymax user can read it
-```
-
-An `OPENAI_API_KEY` environment variable, if set, is used instead of the file.
-
-### Web video server (one time)
+### Web video server
 
 ```bash
 sudo apt install -y ros-jazzy-web-video-server
 ```
 
-### Camera on the Pi (one time)
+### Camera on the Pi
 
 The Pi runs Ubuntu 24.04, which has no `python3-picamera2` package, so the camera
 libraries are built from source.
@@ -198,21 +263,99 @@ python3 -c "from picamera2 import Picamera2; print(Picamera2.global_camera_info(
 python3 ~/Baymax/scripts/test_arducam.py --no-lcd
 ```
 
-## Python environment
+### Python packages for the nodes
 
-Everything in the repo (the face and the rPPG heart-rate demo) runs in one conda
-env, `baymax` (Python 3.13), on both the Mac and the Pi. Packages are listed in
-`requirements/all.txt`; `environment.yml` builds the env from it.
+The nodes and the face run on the Pi's system Python 3.12; there is no conda env.
+The pip packages are listed in [requirements.txt](requirements.txt). It pins numpy to
+the apt version: if pip upgrades it to 2.x, cv_bridge, OpenCV and SciPy break.
 
 ```bash
-conda env create -f environment.yml   # first time
-conda env update -f environment.yml   # after editing requirements/all.txt
-conda activate baymax
-python run.py                          # the face
-cd rPPg && python live_hr.py           # live heart rate (q to quit)
+sudo apt install -y python3-scipy python3-opencv opencv-data python3-pil
+pip install --user --break-system-packages -r ~/Baymax/requirements.txt
+# --no-deps: hsemotion-onnx's dependencies would pull in pip OpenCV and numpy 2
+pip install --user --break-system-packages --no-deps hsemotion-onnx "ml_dtypes==0.5.4"
 ```
 
-On the Pi, install [Miniforge](https://github.com/conda-forge/miniforge) first
-(the Pi 5 is 64-bit ARM, which it supports). Note `scripts/baymax.service` still
-runs the system `/usr/bin/python3`; point its `ExecStart` at the env's Python
-(`~/miniforge3/envs/baymax/bin/python`) to use the env at boot.
+- The first run of the emotion node and FSM downloads models (`~/.hsemotion`,
+  `~/.cache/moonshine_voice`), so it needs internet. The Piper voice is already in
+  the repo (`HealthBot/HealthBot/test_tts/`).
+- The Pi's internet can be too slow for pip. If downloads time out, run
+  `pip download -r requirements.txt -d <folder>` on the Mac, copy the folder over,
+  and install with `pip install --user --break-system-packages --no-index --find-links <folder> -r ~/Baymax/requirements.txt`.
+  On the Mac, add `--platform manylinux2014_aarch64 --python-version 3.12 --only-binary=:all:`
+  so it downloads the Pi's versions.
+
+### Firmware (Arduino IDE, on the computer)
+
+- **ESP32-S3** (`HealthBot/HealthBot/esp32_mic_stream/esp32_mic_stream.ino`):
+  - Board ESP32S3 Dev Module, USB CDC On Boot **Enabled**, USB Mode **Hardware CDC
+    and JTAG**, Flash Size 16MB, PSRAM OPI PSRAM.
+  - Library: SparkFun Bio Sensor Hub.
+  - If the upload fails, hold BOOT, tap RESET, release BOOT, and upload again.
+  - The PPG MFIO wire goes to GPIO 15. GPIO 19 and 20 are the USB data lines.
+- **mmWave XIAO** (`HealthBot/HealthBot/mmWave60GHz/mmWave_test60GHz_copy.ino`):
+  library Seeed_Arduino_mmWave.
+
+### USB serial IDs for new boards
+
+The launch file finds each board by its serial number (`PORTS` in
+`HealthBot/launch/healthbot.launch.py`). If you swap in a different ESP32 or XIAO,
+run `ls -l /dev/serial/by-id/` and update `PORTS`. Both boards are named
+`usb-Espressif_USB_JTAG_serial_debug_unit_<id>-if00`, so unplug one to tell them apart.
+
+### Known problems and fixes
+
+**Network and SSH**
+- SSH times out or says "Host is down": the Pi's IP changed, or it hasn't joined
+  Wi-Fi yet. Wait 1-2 min and read the IP off the LCD again.
+- "REMOTE HOST IDENTIFICATION HAS CHANGED" after reflashing: run `ssh-keygen -R <pi-ip>` on the Mac.
+- SSH fails only in iTerm ("Undefined error: 0"): on the Mac, go to System
+  Settings → Privacy & Security → Local Network, turn on iTerm, then quit and reopen it.
+- pip or model downloads time out on the Pi: download them on the Mac and copy them
+  over (see [Python packages for the nodes](#python-packages-for-the-nodes)).
+
+**Install and build**
+- apt says "Could not get lock" right after first boot: automatic updates are running. Wait.
+- `colcon: command not found`, or no `ros-jazzy-*` packages: the Pi isn't on Ubuntu
+  24.04. Reflash it.
+- `ros2 launch` can't find `healthbot.launch.py`, or `ros2 run` says "No executable
+  found": do a clean rebuild with `rm -rf ~/Baymax/build/HealthBot ~/Baymax/install/HealthBot`,
+  then build again.
+- colcon prints `No module named torch` (from `rPPg/`): harmless. The build still succeeds.
+- `ros2 topic echo` says "Unknown topic": add `--no-daemon`.
+- cv2 or SciPy errors with "compiled against NumPy 2.0": pip put numpy 2.x in
+  `~/.local`. Remove it with `pip uninstall --break-system-packages numpy`.
+- onnxruntime warns "GPU device discovery failed": harmless on the Pi.
+
+**LCD and camera**
+- LCD all white: it was plugged in while the Pi was on. Power off, seat it fully on
+  the pins, then boot.
+- `/etc/issue` shows `IP: {wlan0}`: the backslash got lost. Use the `printf` line exactly as written.
+- `cam --list` shows no camera, or `dmesg` has `ov5647 ... -121`: the ribbon cable
+  isn't seated. Power off, reseat both ends, then boot.
+- "Permission denied" on `/dev/video0`: the user isn't in the `video` group (see Camera on the Pi).
+- Browser stream is blank: the URL needs `&qos_profile=sensor_data` on the end.
+- The emotion node fails with "INVALID_PROTOBUF": the model download got cut off.
+  Delete `~/.hsemotion/*.onnx` and run it again with internet.
+
+**mmWave and ESP32**
+- "Permission denied" on `/dev/ttyACM*`: the user isn't in the `dialout` group.
+- mmwave node: "No mmWave port found" or "could not open port": the cable is in the
+  radar board's USB-C (power only) instead of the XIAO's, or it's a new board (see
+  [USB serial IDs](#usb-serial-ids-for-new-boards)).
+- ESP32 not found: run `lsusb`. You should see two `303a:1001 Espressif` lines (ESP32
+  and XIAO) and no `1a86:55d3 QinHeng` line. A QinHeng line means the ESP32 is in
+  its other USB-C port, which carries no data. Move it.
+- FSM prints "Saying:" but the speaker is silent (the mic still works): the ESP32
+  stopped taking speaker audio. The log says to unplug and replug it. Do that, then
+  relaunch.
+- The ESP32 beeps on every launch: it restarts whenever its port is opened. This is normal.
+- Speaker is quiet or the volume pulses: speaker power (see [Physical wiring](#physical-wiring-do-these-steps-in-this-exact-order) step 3).
+- `dmesg` shows "Undervoltage detected": the Pi's power supply is too weak. Use the
+  official 27 W (5 V 5 A) supply.
+
+**Readings**
+- PPG says no finger for the first 20-30 s: normal warm-up.
+- rPPG publishes nothing: it needs about 6 s of your face in view continuously.
+- mmWave heart rate is ignored or about 20 BPM high: sit 60-100 cm from the radar,
+  aimed at your chest. FSM ignores it under 40 cm.

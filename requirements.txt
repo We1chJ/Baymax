@@ -1,0 +1,14 @@
+# pip packages for the Pi's system Python 3.12 (the ROS nodes and the face don't use conda).
+# ROS, OpenCV, SciPy, Pillow, pyserial and numpy come from apt, and the camera libraries are
+# built from source: see "Setup from scratch" in README.md.
+#
+#   pip install --user --break-system-packages -r ~/Baymax/requirements.txt
+
+numpy==1.26.4        # the apt version: numpy 2 from pip breaks ROS cv_bridge, OpenCV and SciPy
+onnxruntime          # emotion node
+onnx                 # emotion node
+picamera2            # camera node (build libcamera and kmsxx first)
+webrtcvad-wheels     # FSM: speech detection
+piper-tts            # FSM: text to speech
+moonshine-voice      # FSM: speech to text
+matplotlib           # scripts/plot_heart_rate.py

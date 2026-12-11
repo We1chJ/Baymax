@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 """ROS node for the Pi camera: publish the frames and the face found in them.
 
-Only one process can open the Pi camera, so this node owns it. It also finds the
-face (OpenCV Haar cascade, as in rPPg/ and emotion/) so the rppg and emotion nodes
-only get the face crop.
-
     /camera/image_raw       sensor_msgs/Image   bgr8, every frame, stamped at capture
     /camera/face            sensor_msgs/Image   bgr8, the face box enlarged 1.5x (as the
                                                 rPPG toolbox does), only frames with a face
@@ -12,9 +8,6 @@ only get the face crop.
 
     ros2 run HealthBot camera
     ros2 run HealthBot camera --ros-args -p width:=640 -p height:=480 -p fps:=30
-
-Picamera2 only works with the Pi's system Python:
-    sudo apt install -y python3-picamera2 python3-opencv opencv-data
 """
 import os
 
