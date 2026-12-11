@@ -8,3 +8,7 @@ log/
 
 # secrets (OpenAI key)
 .env
+
+# editor and Claude Code settings
+.claude/
+.vscode/
